@@ -1,0 +1,97 @@
+"""Data quality checks -> iceberg.ops.dq_results (queryable and trendable, not just logs).
+Each check is one SQL returning one number, compared against a threshold.
+'error' failures fail the task (so Gold is not rebuilt on bad data); 'warn' only records."""
+import operator
+
+from pipeline.lake import trino_query
+
+S, G = "iceberg.silver", "iceberg.gold"
+OPS = {">=": operator.ge, "<=": operator.le, "==": operator.eq}
+
+# group -> [(layer, table, check, sql, op, threshold, severity)]
+CHECKS = {
+    "prices": [
+        ("silver", "prices_weekly", "ticker_count",
+         f"SELECT count(DISTINCT ticker) FROM {S}.prices_weekly", ">=", 22, "error"),
+        ("silver", "prices_weekly", "null_adj_close",
+         f"SELECT count(*) FROM {S}.prices_weekly WHERE adj_close IS NULL OR adj_close <= 0", "==", 0, "error"),
+        ("silver", "prices_weekly", "duplicate_ticker_weeks",
+         f"SELECT count(*) FROM (SELECT 1 FROM {S}.prices_weekly GROUP BY ticker, week_date HAVING count(*) > 1)",
+         "==", 0, "error"),
+        ("silver", "prices_weekly", "weekly_moves_over_50pct",
+         f"""SELECT count(*) FROM (SELECT adj_close / lag(adj_close) OVER (PARTITION BY ticker ORDER BY week_date) - 1 AS r
+             FROM {S}.prices_weekly) WHERE abs(r) > 0.5""", "<=", 3, "warn"),
+        ("silver", "prices_weekly", "days_since_latest_week",
+         f"SELECT date_diff('day', max(week_date), current_date) FROM {S}.prices_weekly", "<=", 10, "warn"),
+    ],
+    "sec": [
+        ("silver", "sec_quarterly", "company_count",
+         f"SELECT count(DISTINCT cik) FROM {S}.sec_quarterly", ">=", 20, "error"),
+        ("silver", "sec_quarterly", "negative_revenue_quarters",
+         f"SELECT count(*) FROM {S}.sec_quarterly WHERE metric = 'revenue' AND value < 0", "==", 0, "error"),
+        ("silver", "sec_quarterly", "companies_with_32q_revenue_since_2016",
+         f"""SELECT count(*) FROM (SELECT cik FROM {S}.sec_quarterly
+             WHERE metric = 'revenue' AND period_end >= DATE '2016-01-01' GROUP BY cik HAVING count(*) >= 32)""",
+         ">=", 20, "warn"),
+        ("silver", "sec_quarterly", "restated_pct",
+         f"SELECT 100.0 * count_if(is_restated) / count(*) FROM {S}.sec_quarterly", "<=", 15, "warn"),
+    ],
+    "fred": [
+        ("silver", "fred_observations", "series_count",
+         f"SELECT count(DISTINCT series_id) FROM {S}.fred_observations", ">=", 10, "error"),
+        ("silver", "fred_observations", "stale_series",
+         f"""SELECT count(*) FROM (SELECT series_id, max(obs_date) AS last_obs FROM {S}.fred_observations GROUP BY 1) o
+             JOIN {S}.fred_series s USING (series_id)
+             WHERE date_diff('day', last_obs, current_date) > IF(s.frequency = 'Q', 200, 100)""", "==", 0, "warn"),
+    ],
+    "gold": [
+        ("gold", "dim_company", "multiple_current_versions",
+         f"SELECT count(*) FROM (SELECT cik FROM {G}.dim_company WHERE is_current GROUP BY cik HAVING count(*) > 1)",
+         "==", 0, "error"),
+        ("gold", "fact_company_monthly", "companies_in_latest_month",
+         f"""SELECT count(*) FROM {G}.fact_company_monthly
+             WHERE month_key = (SELECT max(month_key) FROM {G}.fact_company_monthly)""", ">=", 20, "error"),
+        ("gold", "fact_company_monthly", "lookahead_violations",
+         f"SELECT count(*) FROM {G}.fact_company_monthly WHERE fin_filed_date_key > month_key", "==", 0, "error"),
+        ("gold", "fact_company_monthly", "companies_missing_fundamentals_latest",  # cross-source: prices vs SEC
+         f"""SELECT count(*) FROM {G}.fact_company_monthly
+             WHERE month_key = (SELECT max(month_key) FROM {G}.fact_company_monthly) AND revenue_ttm IS NULL""",
+         "==", 0, "warn"),
+        ("gold", "fact_financials", "q4_negative_revenue",
+         f"SELECT count(*) FROM {G}.fact_financials WHERE revenue < 0", "==", 0, "error"),
+    ],
+}
+
+DDL = [
+    "CREATE SCHEMA IF NOT EXISTS iceberg.ops",
+    """CREATE TABLE IF NOT EXISTS iceberg.ops.dq_results (
+        run_ts timestamp(6) with time zone, check_group varchar, layer varchar, table_name varchar,
+        check_name varchar, severity varchar, value double, op varchar, threshold double, passed boolean)""",
+]
+
+
+def _sql_str(s: str) -> str:
+    return "'" + s.replace("'", "''") + "'"
+
+
+def run(group: str) -> None:
+    for stmt in DDL:
+        trino_query(stmt)
+    rows, errors = [], []
+    for layer, table, name, sql, op, threshold, severity in CHECKS[group]:
+        try:
+            value = trino_query(sql)[0][0]
+        except Exception as e:  # a check that cannot run is a failed check, not a crash
+            print(f"{name}: query failed: {e}")
+            value = None
+        passed = value is not None and OPS[op](float(value), threshold)
+        print(f"[{'PASS' if passed else severity.upper()}] {table}.{name} = {value} (want {op} {threshold})")
+        if not passed and severity == "error":
+            errors.append(name)
+        rows.append("(current_timestamp, " + ", ".join([
+            _sql_str(group), _sql_str(layer), _sql_str(table), _sql_str(name), _sql_str(severity),
+            "NULL" if value is None else f"DOUBLE '{float(value)}'", _sql_str(op),
+            f"DOUBLE '{float(threshold)}'", "true" if passed else "false"]) + ")")
+    trino_query("INSERT INTO iceberg.ops.dq_results VALUES " + ", ".join(rows))
+    if errors:
+        raise RuntimeError(f"Data quality errors in {group}: {errors}")

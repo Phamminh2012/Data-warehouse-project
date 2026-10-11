@@ -1,0 +1,116 @@
+# Local lakehouse stack. Credentials below are local-only dev defaults.
+x-lake-env: &lake-env
+  S3_ENDPOINT: http://rustfs:9000
+  S3_ACCESS_KEY: lakeadmin
+  S3_SECRET_KEY: lakeadmin123
+  CATALOG_URI: postgresql+psycopg2://lake:lake@postgres:5432/iceberg_catalog
+  TRINO_HOST: trino
+  TRINO_PORT: "8080"
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: lake
+      POSTGRES_PASSWORD: lake
+      POSTGRES_DB: airflow
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lake -d iceberg_catalog"]
+      interval: 5s
+      retries: 30
+
+  # S3-compatible object store (MinIO stopped publishing images in 2025).
+  rustfs:
+    image: rustfs/rustfs:1.0.1
+    environment:
+      RUSTFS_ACCESS_KEY: lakeadmin
+      RUSTFS_SECRET_KEY: lakeadmin123
+      RUSTFS_CONSOLE_ENABLE: "true"
+    command: /data
+    volumes:
+      - s3data:/data
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+
+  trino:
+    image: trinodb/trino:483
+    volumes:
+      - ./infra/trino/catalog:/etc/trino/catalog:ro
+    ports:
+      - "8080:8080"
+    mem_limit: 3g
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rustfs:
+        condition: service_started
+
+  airflow:
+    build: ./infra/airflow
+    command: standalone
+    env_file: .env
+    environment:
+      <<: *lake-env
+      AIRFLOW__CORE__DAGS_FOLDER: /opt/project/dags
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "true"
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://lake:lake@postgres:5432/airflow
+      AIRFLOW_CONN_TRINO_DEFAULT: trino://pipeline@trino:8080/
+      AIRFLOW__OPENLINEAGE__NAMESPACE: lakehouse
+      AIRFLOW__OPENLINEAGE__TRANSPORT: '{"type": "http", "url": "http://marquez:5000", "endpoint": "api/v1/lineage"}'
+      PYTHONPATH: /opt/project
+    volumes:
+      - .:/opt/project
+    ports:
+      - "8081:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      trino:
+        condition: service_started
+
+  marquez:
+    image: marquezproject/marquez:0.51.1
+    platform: linux/amd64  # no arm64 image, runs emulated on Apple Silicon
+    environment:  # DB user is fixed to marquez/marquez by the image's config (see init.sql)
+      MARQUEZ_PORT: 5000
+      MARQUEZ_ADMIN_PORT: 5001
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+    ports:
+      - "5002:5000"  # macOS AirPlay holds 5000
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  marquez-web:
+    image: marquezproject/marquez-web:0.51.1
+    environment:
+      MARQUEZ_HOST: marquez
+      MARQUEZ_PORT: 5000
+      WEB_PORT: 3000
+    ports:
+      - "3000:3000"
+    depends_on:
+      - marquez
+
+  app:
+    build: ./app
+    environment:
+      TRINO_HOST: trino
+      TRINO_PORT: "8080"
+    volumes:
+      - ./app:/app
+    ports:
+      - "8501:8501"
+    depends_on:
+      - trino
+
+volumes:
+  pgdata:
+  s3data:
