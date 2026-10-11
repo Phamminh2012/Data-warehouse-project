@@ -117,14 +117,4 @@ docs/             data_catalog.md (every table: owner, grain, columns)
 CODE_TRACKING.md  activity log
 ```
 
-## Key design decisions
 
-- **Iceberg, not Hive:** upserts for restated SEC filings, schema evolution, and
-  time travel / change tracking come from the storage layer itself.
-- **No Spark:** data is small (~13k price rows, ~100k XBRL facts). PyIceberg writes
-  Silver, Trino SQL builds Gold.
-- **SEC pitfalls handled:** Q4 derived from the 10-K, YTD cash flows de-cumulated,
-  restatements keep the first filing date, XBRL tag fallbacks, fiscal ≠ calendar years.
-- **Scores are percentiles within sub-industry**, so chipmakers are compared with chipmakers.
-- **Data quality gate:** checks write to `iceberg.ops.dq_results`. A failed
-  error-level check stops Gold from rebuilding on bad data.
