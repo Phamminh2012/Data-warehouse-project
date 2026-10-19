@@ -10,10 +10,12 @@ from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
 from airflow.sdk import Asset, dag, task
 
 from pipeline import dq, extract, silver
+from pipeline.notify import telegram_on_failure
 from pipeline.run import GOLD_SQL
 
 TRINO = "trino://trino:8080/iceberg"
-DEFAULTS = {"retries": 1, "retry_delay": timedelta(minutes=5)}
+# on_failure_callback fires once a task has used up its retries, not on every attempt.
+DEFAULTS = {"retries": 1, "retry_delay": timedelta(minutes=5), "on_failure_callback": telegram_on_failure}
 DAG_ARGS = {"start_date": datetime(2026, 1, 1), "catchup": False, "max_active_runs": 1}  # concurrent Iceberg overwrites conflict
 
 
@@ -45,7 +47,8 @@ FRED = source_dag("fred_macro", "0 6 2 * *", extract.fred, silver.fred, "fred",
                   ["fred_observations", "fred_series"])
 
 
-@dag(dag_id="build_gold_snapshot", schedule=(PRICES | SEC | FRED), **DAG_ARGS, tags=["lakehouse", "gold"])
+@dag(dag_id="build_gold_snapshot", schedule=(PRICES | SEC | FRED), **DAG_ARGS, tags=["lakehouse", "gold"],
+     default_args={"on_failure_callback": telegram_on_failure})
 def build_gold_snapshot():
     prev = None
     for f in GOLD_SQL:

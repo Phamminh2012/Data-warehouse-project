@@ -2,7 +2,7 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-from common import pct, weekly
+from common import BENCH_COLORS, SUB_COLORS, dq_summary, pct, weekly
 
 st.set_page_config(page_title="Tech Investment DSS", page_icon="📈", layout="wide")
 st.title("📈 S&P 500 Tech Investment DSS — Market overview")
@@ -10,7 +10,8 @@ st.caption("Decision: which of 20 S&P 500 tech companies to hold this quarter to
            "Flow: **Overview → Screener → Compare → Shortlist → Backtest**.")
 
 wk = weekly()
-subs = sorted(wk.sub_industry.unique())
+st.caption(f" Prices through **{wk.week.max():%d %b %Y}** · {dq_summary()}")
+subs =sorted(wk.sub_industry.unique())
 chosen = st.sidebar.multiselect("Sub-industries", subs, subs)
 years = st.sidebar.slider("Period", 2016, int(wk.week.dt.year.max()), (2021, int(wk.week.dt.year.max())))
 wk = wk[wk.sub_industry.isin(chosen) & wk.week.dt.year.between(*years)]
@@ -38,7 +39,8 @@ else:
 lines["QQQ (benchmark)"] = bench.qqq_return
 lines["SPY (benchmark)"] = bench.spy_return
 growth = 100 * (1 + lines.fillna(0)).cumprod()
-fig = px.line(growth, labels={"value": "Value of $100", "week": "", "variable": ""})
+fig = px.line(growth, labels={"value": "Value of $100", "week": "", "variable": ""},
+              color_discrete_map={**SUB_COLORS, **BENCH_COLORS})
 for name in ["QQQ (benchmark)", "SPY (benchmark)"]:
     fig.update_traces(selector={"name": name}, line={"dash": "dash", "width": 3})
 st.plotly_chart(fig, width="stretch")
@@ -47,6 +49,7 @@ left, right = st.columns(2)
 with left:
     st.subheader("Risk vs return (last 52 weeks)")
     fig = px.scatter(latest, x="volatility_52w", y="return_52w", color="sub_industry", text="ticker",
+                     color_discrete_map=SUB_COLORS,
                      labels={"volatility_52w": "Annualised volatility", "return_52w": "52-week return"})
     fig.update_traces(textposition="top center")
     fig.update_layout(xaxis_tickformat=".0%", yaxis_tickformat=".0%")

@@ -1,7 +1,7 @@
 import plotly.express as px
 import streamlit as st
 
-from common import month_picker, monthly
+from common import SUB_COLORS, month_picker, monthly
 
 st.set_page_config(page_title="Screener", page_icon="🔎", layout="wide")
 st.title("🔎 Fundamentals screener")
@@ -29,7 +29,7 @@ snap["status"] = passes.map({True: "Passes", False: "Filtered out"})
 st.metric("Companies passing", f"{passes.sum()} of {len(snap)}")
 
 fig = px.scatter(snap, x="revenue_growth_yoy", y="net_margin_ttm", size=snap.revenue_ttm.fillna(0) / 1e9 + 1,
-                 color="sub_industry", symbol="status", text="ticker", hover_name="name",
+                 color="sub_industry", color_discrete_map=SUB_COLORS, symbol="status", text="ticker", hover_name="name",
                  symbol_map={"Passes": "circle", "Filtered out": "x"},
                  labels={"revenue_growth_yoy": "Revenue growth YoY", "net_margin_ttm": "Net margin (TTM)"},
                  title="Growth vs profitability (bubble size = TTM revenue)")

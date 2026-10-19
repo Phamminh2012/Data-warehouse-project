@@ -15,6 +15,10 @@ PILLAR_HELP = {
     "momentum": "26-week price return vs peers",
 }
 DEFAULT_WEIGHTS = {"growth": 30, "profitability": 25, "health": 15, "risk": 10, "momentum": 20}
+# One fixed color per sub-industry and benchmark on every chart (Okabe-Ito, colorblind-safe).
+SUB_COLORS = {"Semiconductors": "#0072B2", "Software": "#E69F00", "Hardware & Networking": "#009E73",
+              "Internet & IT Services": "#CC79A7"}
+BENCH_COLORS = {"QQQ (benchmark)": "#333333", "SPY (benchmark)": "#999999"}
 
 
 @st.cache_data(ttl=600, show_spinner="Querying the lakehouse…")
@@ -77,6 +81,19 @@ def month_picker(df: pd.DataFrame, label="As of month end", key="month") -> pd.T
         m = pd.Timestamp(m)
         return f"{m:%b %Y}" + (" (month to date)" if m > today else "")
     return st.sidebar.selectbox(label, months, format_func=fmt, key=key)
+
+
+def dq_summary() -> str:
+    """Latest run of each check group: how many checks failed. Never breaks the page."""
+    try:
+        r = q("""
+            WITH l AS (SELECT check_group, max(run_ts) AS ts FROM iceberg.ops.dq_results GROUP BY 1)
+            SELECT count(*) AS checks, count_if(NOT passed) AS failed, max(ts) AS last_run
+            FROM iceberg.ops.dq_results d JOIN l ON d.check_group = l.check_group AND d.run_ts = l.ts""").iloc[0]
+        icon = "✅" if r.failed == 0 else "⚠️"
+        return f"{icon} {int(r.checks - r.failed)}/{int(r.checks)} quality checks passed (last run {r.last_run:%d %b %Y %H:%M})"
+    except Exception:
+        return "Quality status unavailable"
 
 
 def pct(x) -> str:
