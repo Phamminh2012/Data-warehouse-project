@@ -48,3 +48,16 @@ def test_stats_annualises_by_date_span_and_skips_qqq_vs_itself():
 def test_first_quarter_loss_counts_as_drawdown():
     r = pd.DataFrame({"Strategy": [-0.1, 0.5], "QQQ": [0.0, 0.0]}, index=pd.to_datetime(["2023-03-31", "2023-06-30"]))
     assert np.isclose(backtest.stats(r).loc["Strategy", "Max drawdown"], -0.1)
+
+
+def test_random_portfolios_respect_the_rule():
+    q = pd.to_datetime(["2023-03-31", "2023-06-30", "2023-09-30", "2023-12-31"])
+    # Sub-industry x always returns 10%, y always 0%. With max 1 per sub-industry every random pick of 2
+    # holds one of each, so every portfolio makes exactly 5% a quarter.
+    df = pd.concat([snap(m, [("A", "x", 0, 0.1), ("B", "x", 0, 0.1), ("C", "y", 0, 0.0), ("D", "y", 0, 0.0)])
+                    for m in q])
+    c = backtest.random_cagrs(df, q, top_n=2, max_per_sub=1, n=50)
+    assert np.allclose(c, 1.05 ** 4 - 1)
+    # Without the cap the picks vary, but never beyond all-x or all-y.
+    c = backtest.random_cagrs(df, q, top_n=2, max_per_sub=2, n=200)
+    assert c.min() >= -1e-12 and c.max() <= 1.1 ** 4 - 1 + 1e-12 and c.std() > 0

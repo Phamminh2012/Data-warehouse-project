@@ -35,3 +35,23 @@ def stats(r: pd.DataFrame) -> pd.DataFrame:
                   "Max drawdown": (value / value.cummax() - 1).min(),
                   "Quarters beating QQQ": np.nan if c == "QQQ" else (r[c] > r.QQQ).mean()}
     return pd.DataFrame(out).T
+
+
+def random_cagrs(df: pd.DataFrame, quarters, top_n: int, max_per_sub: int, n: int = 500, seed: int = 0) -> np.ndarray:
+    """Annualised return of n portfolios picked at random under the same rule (top_n names, at most max_per_sub
+    per sub-industry, same quarters). Separates what the scoring adds from what the universe itself returned."""
+    quarters = pd.DatetimeIndex(quarters)  # callers may pass a tuple (hashable for st.cache_data)
+    rng = np.random.default_rng(seed)
+    growth = np.ones(n)
+    for _, g in df[df.month_end.isin(quarters)].groupby("month_end"):
+        ret, sub = g.fwd_return_3m.to_numpy(), pd.factorize(g.sub_industry)[0]
+        for i in range(n):
+            taken, used = [], np.zeros(sub.max() + 1, dtype=int)
+            for j in rng.permutation(len(ret)):
+                if used[sub[j]] < max_per_sub:
+                    used[sub[j]] += 1
+                    taken.append(j)
+                    if len(taken) == top_n:
+                        break
+            growth[i] *= 1 + np.nanmean(ret[taken])
+    return growth ** (1 / years(quarters)) - 1

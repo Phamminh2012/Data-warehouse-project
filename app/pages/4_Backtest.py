@@ -18,8 +18,10 @@ w = weight_sliders()
 top_n = st.sidebar.slider("Holdings per quarter", 3, 10, 5)
 max_per_sub = st.sidebar.slider("Max per sub-industry", 1, 5, 2)
 start = st.sidebar.slider("Start year", 2017, 2024, 2018)
+excluded = st.sidebar.multiselect("Exclude from universe", sorted(df.ticker.unique()),
+                                  help="Does the result survive without its biggest winners (e.g. NVDA)?")
 
-df = df[(df.month_end.dt.month % 3 == 0) & (df.month_end.dt.year >= start)].copy()
+df = df[(df.month_end.dt.month % 3 == 0) & (df.month_end.dt.year >= start) & ~df.ticker.isin(excluded)].copy()
 df["score"] = composite(df, w)
 df = df.dropna(subset=["score"])
 
@@ -51,6 +53,27 @@ st.dataframe(table, width="stretch", column_config={
 edge = table.loc["Strategy", "Annualised return"] - table.loc["QQQ", "Annualised return"]
 (st.success if edge > 0 else st.warning)(
     f"With these weights the strategy returned **{edge:+.1%} per year** vs QQQ over {len(r)} quarters.")
+
+st.subheader("Is it the scoring, or the universe?")
+st.caption("The 20 companies were chosen with today's knowledge (survivorship bias), so even random picks from them "
+           "may beat QQQ. Here 500 portfolios are picked at random each quarter under the same rule (same number of "
+           "holdings, same sub-industry cap, same quarters, same exclusions). The scoring adds value only if the "
+           "strategy sits well to the right of this distribution.")
+rand = st.cache_data(show_spinner="Simulating random portfolios…")(backtest.random_cagrs)(
+    df, tuple(r.index), top_n, max_per_sub)
+strat, qqq = table.loc["Strategy", "Annualised return"], table.loc["QQQ", "Annualised return"]
+ew = table.loc["Equal-weight universe", "Annualised return"]
+c = st.columns(2) + st.columns(2)
+c[0].metric("Universe vs QQQ (per year)", f"{ew - qqq:+.1%}", help="Equal-weight of all companies minus QQQ")
+c[1].metric("Scoring vs universe (per year)", f"{strat - ew:+.1%}", help="Strategy minus equal-weight of all companies")
+c[2].metric("Random portfolios beating QQQ", f"{(rand > qqq).mean():.0%}")
+c[3].metric("Random portfolios beating strategy", f"{(rand >= strat).mean():.1%}",
+            help="Below 5% suggests the scoring is better than luck; 34 quarters is still a small sample")
+fig = px.histogram(x=rand, nbins=40, labels={"x": "Annualised return of a random portfolio"})
+for name, x, dash in [("Strategy", strat, "solid"), ("QQQ", qqq, "dash"), ("Equal-weight", ew, "dot")]:
+    fig.add_vline(x=x, line_dash=dash, annotation_text=name)
+fig.update_layout(xaxis_tickformat=".0%", yaxis_title="Number of portfolios", bargap=0.05)
+st.plotly_chart(fig, width="stretch")
 
 with st.expander("Holdings at each rebalance"):
     st.dataframe(pd.DataFrame(picks), hide_index=True, width="stretch", column_config={
