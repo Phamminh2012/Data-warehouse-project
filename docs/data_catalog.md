@@ -195,7 +195,7 @@ Owner M3 (scores: M4) · Grain: company × month end, 2016 onward · Periodic sn
 | Fundamentals | fiscal_year, fiscal_quarter, calendar_quarter, fin_period_end_date_key, fin_filed_date_key, revenue_ttm, revenue_growth_yoy, net_margin_ttm, roe_ttm, debt_to_equity, debt_ratio | Latest quarter **filed** by month end |
 | Macro | fed_funds_rate, treasury_10y, yield_spread_10y2y, cpi_yoy, unemployment_rate, real_gdp_yoy, vix, consumer_sentiment, semis_production_yoy, tech_orders_yoy | Latest value **published** by month end |
 | Scores | score_growth, score_profitability, score_health, score_risk, score_momentum | 0–100 percentile within sub-industry and month |
-| Outcome (label) | fwd_return_3m, qqq_fwd_return_3m, spy_fwd_return_3m | Realized next-3-month return. **Evaluation only, never an input** |
+| Outcome (label) | fwd_return_3m, qqq_fwd_return_3m, spy_fwd_return_3m | Realized next-3-month return of the company / QQQ / SPY: bought at the first weekly close **after** month end, sold at the first weekly close after the month end 3 months later. NULL until that close exists. **Evaluation only, never an input** |
 
 ---
 

@@ -2,6 +2,9 @@
 -- Everything on a row was public at that month end (filing-date and release-lag
 -- joins), except fwd_* columns, which are the realised outcome used to evaluate
 -- decisions (backtest / future ML label) and must never be used as an input.
+-- fwd_* entry rule: buy at the first weekly close strictly after month_end (prices
+-- are weekly, so the month's last bar can predate filings joined up to month_end),
+-- sell at the same rule's price three month ends later (NULL until that bar exists).
 CREATE OR REPLACE TABLE iceberg.gold.fact_company_monthly AS
 WITH months AS (
     SELECT date_key AS month_key, full_date AS month_end
@@ -20,28 +23,28 @@ wk AS (  -- last trading week of each month, per company
 px AS (
     SELECT m.month_key, w.cik, w.adj_close, w.volatility_52w, w.return_26w, w.return_52w,
            w.excess_return_52w_vs_qqq, w.adj_close / w.ma_40w - 1 AS price_vs_ma40w,
-           w.adj_close / lag(w.adj_close) OVER (PARTITION BY w.cik ORDER BY m.month_key) - 1 AS return_1m,
-           lead(w.adj_close, 3) OVER (PARTITION BY w.cik ORDER BY m.month_key) / w.adj_close - 1 AS fwd_return_3m
+           w.adj_close / lag(w.adj_close) OVER (PARTITION BY w.cik ORDER BY m.month_key) - 1 AS return_1m
     FROM months m
     JOIN wk w ON w.rn = 1 AND year(w.week_date) = year(m.month_end) AND month(w.week_date) = month(m.month_end)
 ),
-bwk AS (  -- benchmark ETFs straight from Silver: they are not companies
-    SELECT ticker, week_date, adj_close,
-           row_number() OVER (PARTITION BY ticker, year(week_date), month(week_date) ORDER BY week_date DESC) AS rn
-    FROM iceberg.silver.prices_weekly
-    WHERE ticker IN ('QQQ', 'SPY')
+entry AS (  -- first weekly close strictly after each month end, all tickers incl. QQQ/SPY (from Silver)
+    SELECT ticker, month_key, month_end, adj_close
+    FROM (SELECT p.ticker, m.month_key, m.month_end, p.adj_close,
+                 row_number() OVER (PARTITION BY p.ticker, m.month_end ORDER BY p.week_date) AS rn
+          FROM months m
+          JOIN iceberg.silver.prices_weekly p ON p.week_date > m.month_end)
+    WHERE rn = 1
 ),
-bm AS (
-    SELECT m.month_key, b.ticker,
-           lead(b.adj_close, 3) OVER (PARTITION BY b.ticker ORDER BY m.month_key) / b.adj_close - 1 AS fwd_3m
-    FROM months m
-    JOIN bwk b ON b.rn = 1 AND year(b.week_date) = year(m.month_end) AND month(b.week_date) = month(m.month_end)
+fwd AS (  -- matched by date, not row offset: a missing month gives NULL, never a misaligned return
+    SELECT a.ticker, a.month_key, b.adj_close / a.adj_close - 1 AS fwd_3m
+    FROM entry a
+    JOIN entry b ON b.ticker = a.ticker AND b.month_end = last_day_of_month(date_add('month', 3, a.month_end))
 ),
 bench AS (
     SELECT month_key,
            max(fwd_3m) FILTER (WHERE ticker = 'QQQ') AS qqq_fwd_return_3m,
            max(fwd_3m) FILTER (WHERE ticker = 'SPY') AS spy_fwd_return_3m
-    FROM bm
+    FROM fwd
     GROUP BY month_key
 ),
 fin AS (  -- latest quarter whose filing was public by month end (lookahead-safe)
@@ -86,12 +89,13 @@ base AS (
            f.revenue_ttm, f.revenue_growth_yoy, f.net_margin_ttm, f.roe_ttm, f.debt_to_equity, f.debt_ratio,
            mo.fed_funds_rate, mo.treasury_10y, mo.yield_spread_10y2y, mo.cpi_yoy, mo.unemployment_rate,
            mo.real_gdp_yoy, mo.vix, mo.consumer_sentiment, mo.semis_production_yoy, mo.tech_orders_yoy,
-           p.fwd_return_3m, b.qqq_fwd_return_3m, b.spy_fwd_return_3m
+           fr.fwd_3m AS fwd_return_3m, b.qqq_fwd_return_3m, b.spy_fwd_return_3m
     FROM px p
     JOIN months m ON m.month_key = p.month_key
     JOIN iceberg.gold.dim_company c
       ON c.cik = p.cik AND m.month_end BETWEEN c.valid_from AND c.valid_to
     LEFT JOIN fin f    ON f.month_key = p.month_key AND f.cik = p.cik AND f.rn = 1
+    LEFT JOIN fwd fr   ON fr.month_key = p.month_key AND fr.ticker = c.ticker
     LEFT JOIN bench b  ON b.month_key = p.month_key
     LEFT JOIN macro mo ON mo.month_key = p.month_key
 ),
