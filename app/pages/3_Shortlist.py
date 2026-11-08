@@ -4,8 +4,8 @@ import streamlit as st
 
 from common import PILLARS, composite, month_picker, monthly, weight_sliders
 
-st.set_page_config(page_title="Shortlist", page_icon="🏆", layout="wide")
-st.title("🏆 Investment shortlist")
+st.set_page_config(page_title="Shortlist", layout="wide")
+st.title("Investment shortlist")
 st.caption("Rank the universe by a weighted score of five pillars. Each pillar is a 0–100 percentile **within "
            "the company's sub-industry**, so chipmakers are judged against chipmakers. Move the weights to "
            "match your investment view.")

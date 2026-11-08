@@ -4,8 +4,8 @@ import streamlit as st
 
 from common import PILLARS, monthly, q
 
-st.set_page_config(page_title="Compare", page_icon="⚖️", layout="wide")
-st.title("⚖️ Head-to-head comparison")
+st.set_page_config(page_title="Compare", layout="wide")
+st.title("Head-to-head comparison")
 
 df = monthly()
 tickers = sorted(df.ticker.unique())

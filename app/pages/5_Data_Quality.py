@@ -3,8 +3,8 @@ import streamlit as st
 
 from common import q
 
-st.set_page_config(page_title="Data quality & lineage", page_icon="🛡️", layout="wide")
-st.title("🛡️ Data quality, history & lineage")
+st.set_page_config(page_title="Data quality & lineage", layout="wide")
+st.title("Data quality, history & lineage")
 st.caption("Can the decision makers trust the numbers? Quality checks run after every load; "
            "every table keeps its full version history (Apache Iceberg snapshots).")
 

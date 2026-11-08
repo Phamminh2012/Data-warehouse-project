@@ -5,8 +5,8 @@ import streamlit as st
 import backtest
 from common import composite, monthly, weight_sliders
 
-st.set_page_config(page_title="Backtest", page_icon="🧪", layout="wide")
-st.title("🧪 Would this strategy have returned more to clients?")
+st.set_page_config(page_title="Backtest", layout="wide")
+st.title("Would this strategy have returned more to clients?")
 st.caption("Every quarter end, pick the top-N companies by your weighted score using only data public at that "
            "date, buy at the first weekly close after the quarter end, hold equally weighted for 3 months, then "
            "repeat. Compared with simply holding QQQ or SPY under the same entry rule. Max drawdown is measured at "

@@ -4,8 +4,8 @@ import streamlit as st
 
 from common import BENCH_COLORS, SUB_COLORS, dq_summary, pct, weekly
 
-st.set_page_config(page_title="Tech Investment DSS", page_icon="📈", layout="wide")
-st.title("📈 S&P 500 Tech Investment DSS — Market overview")
+st.set_page_config(page_title="Tech Investment DSS", layout="wide")
+st.title("S&P 500 Tech Investment DSS — Market overview")
 st.caption("Decision: which of 20 S&P 500 tech companies to hold this quarter to return the most to our clients. "
            "Flow: **Overview → Screener → Compare → Shortlist → Backtest**.")
 

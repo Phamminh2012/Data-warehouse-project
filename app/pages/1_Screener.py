@@ -3,8 +3,8 @@ import streamlit as st
 
 from common import SUB_COLORS, month_picker, monthly
 
-st.set_page_config(page_title="Screener", page_icon="🔎", layout="wide")
-st.title("🔎 Fundamentals screener")
+st.set_page_config(page_title="Screener", layout="wide")
+st.title("Fundamentals screener")
 st.caption("Fundamentals are the latest quarter **already filed with the SEC** at the selected month end — "
            "no lookahead.")
 
