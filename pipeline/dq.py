@@ -1,9 +1,10 @@
 """Data quality checks -> iceberg.ops.dq_results (queryable and trendable, not just logs).
 Each check is one SQL returning one number, compared against a threshold.
-'error' failures fail the task (so Gold is not rebuilt on bad data); 'warn' only records."""
+'error' failures roll the checked tables back to their last snapshot and fail the task without retry;
+Gold only builds when the latest run of every source group passed. 'warn' only records."""
 import operator
 
-from pipeline.lake import trino_query
+from pipeline.lake import NonRetryable, rollback, trino_query
 
 S, G = "iceberg.silver", "iceberg.gold"
 OPS = {">=": operator.ge, "<=": operator.le, "==": operator.eq}
@@ -48,6 +49,10 @@ CHECKS = {
         ("gold", "dim_company", "multiple_current_versions",
          f"SELECT count(*) FROM (SELECT cik FROM {G}.dim_company WHERE is_current GROUP BY cik HAVING count(*) > 1)",
          "==", 0, "error"),
+        ("gold", "dim_company", "duplicate_company_keys",
+         f"SELECT count(*) - count(DISTINCT company_key) FROM {G}.dim_company", "==", 0, "error"),
+        ("gold", "dim_company", "versions_ending_before_start",
+         f"SELECT count(*) FROM {G}.dim_company WHERE valid_to < valid_from", "==", 0, "error"),
         ("gold", "fact_company_monthly", "companies_in_latest_month",
          f"""SELECT count(*) FROM {G}.fact_company_monthly
              WHERE month_key = (SELECT max(month_key) FROM {G}.fact_company_monthly)""", ">=", 20, "error"),
@@ -74,7 +79,8 @@ def _sql_str(s: str) -> str:
     return "'" + s.replace("'", "''") + "'"
 
 
-def run(group: str) -> None:
+def run(group: str, rollback_to: dict[str, int | None] | None = None) -> None:
+    """rollback_to: snapshots taken before the checked tables were written (lake.snapshots)."""
     for stmt in DDL:
         trino_query(stmt)
     rows, errors = [], []
@@ -94,4 +100,24 @@ def run(group: str) -> None:
             f"DOUBLE '{float(threshold)}'", "true" if passed else "false"]) + ")")
     trino_query("INSERT INTO iceberg.ops.dq_results VALUES " + ", ".join(rows))
     if errors:
-        raise RuntimeError(f"Data quality errors in {group}: {errors}")
+        if rollback_to:
+            rollback(rollback_to)
+        raise NonRetryable(f"Data quality errors in {group}: {errors}"
+                           + (f"; rolled back {sorted(rollback_to)}" if rollback_to else ""))
+
+
+SOURCES = ("prices", "sec", "fred")
+
+
+def require_sources_passed() -> None:
+    """Gold reads every source's Silver, so it waits until the latest DQ run of each source has no
+    failed 'error' check, not only the source that triggered it."""
+    rows = dict(trino_query(f"""
+        SELECT check_group, count_if(severity = 'error' AND NOT passed) FROM (
+            SELECT *, max(run_ts) OVER (PARTITION BY check_group) AS last_ts
+            FROM iceberg.ops.dq_results WHERE check_group IN ({", ".join(f"'{g}'" for g in SOURCES)}))
+        WHERE run_ts = last_ts GROUP BY check_group"""))
+    bad = sorted(g for g in SOURCES if rows.get(g, 1))  # never checked counts as failed
+    if bad:
+        raise NonRetryable(f"Gold not built: latest data quality run failed or missing for {bad}. "
+                           "Fix the source and re-run its DAG.")

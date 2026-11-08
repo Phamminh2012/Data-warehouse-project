@@ -86,7 +86,9 @@ Requirements: Docker Desktop (≥ 8 GB memory for Docker), free API keys.
 Other commands:
 ```bash
 docker compose exec airflow python -m pipeline.run silver-sec gold   # rebuild from Bronze, no API calls
-docker compose exec airflow pytest -q tests                          # unit tests (SEC quarter logic)
+docker compose exec airflow python -m pipeline.run mark-bronze-complete  # once, if your Bronze predates completion markers
+docker compose exec -w /opt/project airflow pytest -q tests          # unit tests
+./backup.sh                                                          # copy Bronze + Iceberg + catalog to backups/
 docker compose exec trino trino                                      # SQL shell, e.g. SELECT * FROM iceberg.gold.dim_company
 docker compose down        # stop (data kept)
 docker compose down -v     # stop and DELETE all data
@@ -101,6 +103,13 @@ docker compose down -v     # stop and DELETE all data
 | `fred_macro` | 2nd of month | Monthly/quarterly series |
 | `build_gold_snapshot` | When any source passes its quality checks | SQL only, seconds |
 
+**Failure handling.**
+- Each extract writes to `load_date=<logical date>` and writes `bronze/<source>/_complete/<date>.json` last; Silver reads only complete loads.
+- Silver and Gold tables are snapshotted before they are written. If an `error` data quality check fails, they are rolled back to that snapshot.
+- Gold builds only when the latest quality run of **every** source passed, not just the one that triggered it.
+- Quota errors, bad API keys and failed quality checks fail at once without retry (a retry cannot fix them), so the Telegram alert is immediate. Network errors and 5xx/429 still retry once.
+- Error messages never contain request URLs, because Alpha Vantage and FRED put the API key in the query string.
+
 ## Repository layout
 
 ```
@@ -110,9 +119,9 @@ pipeline/         extract.py (API → Bronze), silver.py (Bronze → Silver), dq
                   lake.py (storage/catalog/Trino helpers), run.py (CLI)
 sql/gold/         Silver → Gold SQL, run in file order
 seeds/            company classification, XBRL tag fallback map, FRED series list
-tests/            unit tests for SEC Q4 / YTD / restatement logic
+tests/            unit tests: SEC quarter logic, extract, data quality, Silver parsing, backtest
 infra/            Postgres init, Trino catalog, Airflow image
-CLAUDE.md         design decisions and project rules
+backup.sh         back up / restore Bronze, Iceberg files and the catalog
 docs/             data_catalog.md (every table: owner, grain, columns)
 CODE_TRACKING.md  activity log
 ```

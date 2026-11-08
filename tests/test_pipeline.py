@@ -5,7 +5,10 @@ from datetime import date as d
 import pandas as pd
 import pytest
 
-from pipeline import dq, extract, lake, silver
+import requests
+from pyarrow import fs
+
+from pipeline import dq, extract, lake, notify, silver
 
 
 # ---------- extract.alpha_vantage ----------
@@ -29,6 +32,7 @@ def av(monkeypatch):
     monkeypatch.setattr(extract, "ensure_bucket", lambda: None)
     monkeypatch.setattr(extract, "seed", lambda name: pd.DataFrame({"ticker": ["AAA", "BBB"]}))
     monkeypatch.setattr(extract, "put_json", lambda path, obj: written.append(path))
+    monkeypatch.setattr(extract, "mark_complete", lambda source, d: written.append(f"_complete/{source}/{d}"))
     monkeypatch.setattr(extract.time, "sleep", sleeps.append)
 
     def get(url, params, timeout):
@@ -43,7 +47,8 @@ def test_av_fetches_every_ticker_and_paces_calls(av):
     written, calls, sleeps = av
     extract.alpha_vantage("2026-01-01")
     assert calls == ["AAA", "BBB", "QQQ", "SPY"]
-    assert all("load_date=2026-01-01" in p for p in written)
+    assert all("load_date=2026-01-01" in p for p in written[:-1])
+    assert written[-1] == "_complete/alpha_vantage/2026-01-01"  # marker only after every ticker
     assert len(sleeps) == 3  # no sleep before the first call
 
 
@@ -58,9 +63,54 @@ def test_av_skips_tickers_already_downloaded_today(av, monkeypatch):
 def test_av_quota_message_raises_and_writes_nothing(av, monkeypatch):
     written, calls, _ = av
     monkeypatch.setattr(extract.requests, "get", lambda *a, **k: Resp({"Information": "rate limit"}))
-    with pytest.raises(RuntimeError, match="refused AAA"):
+    with pytest.raises(lake.NonRetryable, match="refused AAA"):  # retrying cannot fix a quota or key error
         extract.alpha_vantage("2026-01-01")
-    assert written == []
+    assert written == []  # no data, no completion marker
+
+
+def test_av_missing_key_fails_before_any_call(av, monkeypatch):
+    written, calls, _ = av
+    monkeypatch.setenv("AV_API_KEY", " ")
+    with pytest.raises(lake.NonRetryable, match="AV_API_KEY"):
+        extract.alpha_vantage("2026-01-01")
+    assert calls == []
+
+
+@pytest.mark.parametrize("status,err", [(401, lake.NonRetryable), (403, lake.NonRetryable),
+                                        (429, RuntimeError), (503, RuntimeError)])
+def test_http_errors_never_contain_the_api_key(monkeypatch, status, err):
+    url = "https://api.stlouisfed.org/fred/series/observations?api_key=SECRET123&series_id=X"
+
+    def get(*a, **k):
+        resp = requests.Response()
+        resp.status_code, resp.url = status, url
+        raise requests.HTTPError(f"{status} Client Error for url: {url}", response=resp)
+    monkeypatch.setattr(extract.requests, "get", get)
+    with pytest.raises(err) as e:
+        extract._get("https://api.stlouisfed.org/fred/series/observations", params={"api_key": "SECRET123"})
+    assert "SECRET123" not in str(e.value) and str(status) in str(e.value)
+    assert e.value.__suppress_context__  # original traceback (with the URL) is not printed
+    assert (e.type is lake.NonRetryable) == (err is lake.NonRetryable)
+
+
+def test_connection_error_hides_key_and_stays_retryable(monkeypatch):
+    def get(*a, **k):
+        raise requests.ConnectionError("Max retries exceeded with url: /query?apikey=SECRET123")
+    monkeypatch.setattr(extract.requests, "get", get)
+    with pytest.raises(RuntimeError) as e:
+        extract._get("https://www.alphavantage.co/query", params={"apikey": "SECRET123"})
+    assert "SECRET123" not in str(e.value) and not isinstance(e.value, lake.NonRetryable)
+
+
+def test_telegram_alert_redacts_keys(monkeypatch):
+    sent = []
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "t")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "c")
+    monkeypatch.setattr(notify.requests, "post", lambda url, json, timeout: sent.append(json["text"]))
+    ti = type("TI", (), {"dag_id": "d", "task_id": "t"})()
+    notify.telegram_on_failure({"task_instance": ti, "run_id": "r",
+                                "exception": Exception("for url: /q?symbol=X&apikey=SECRET123&x=1")})
+    assert "SECRET123" not in sent[0] and "apikey=***" in sent[0]
 
 
 def test_sec_requires_contact_in_user_agent(monkeypatch):
@@ -112,6 +162,32 @@ def test_dq_query_that_cannot_run_counts_as_failed_error(monkeypatch):
     checks = [("silver", "x", "c", "SQL_C", "==", 0, "error")]
     with pytest.raises(RuntimeError, match=r"\['c'\]"):
         run_dq(monkeypatch, checks, {"SQL_C": Exception("table missing")}, [])
+
+
+def test_dq_error_rolls_back_to_snapshot_before_the_write(monkeypatch):
+    rolled = []
+    monkeypatch.setattr(dq, "rollback", rolled.append)
+    checks = [("silver", "x", "a", "SQL_A", "==", 0, "error")]
+    with pytest.raises(lake.NonRetryable, match="rolled back"):
+        monkeypatch.setattr(dq, "trino_query", lambda sql: [] if sql.startswith(("INSERT", "CREATE")) else [(5,)])
+        monkeypatch.setitem(dq.CHECKS, "t", checks)
+        dq.run("t", {"silver.x": 42})
+    assert rolled == [{"silver.x": 42}]
+
+
+def test_dq_warn_failure_does_not_roll_back(monkeypatch):
+    rolled = []
+    monkeypatch.setattr(dq, "rollback", rolled.append)
+    run_dq(monkeypatch, [("silver", "x", "w", "SQL_W", "==", 0, "warn")], {"SQL_W": 3}, [])
+    assert rolled == []
+
+
+def test_gold_waits_for_every_source(monkeypatch):
+    monkeypatch.setattr(dq, "trino_query", lambda sql: [("prices", 0), ("sec", 2)])  # fred never checked
+    with pytest.raises(lake.NonRetryable, match=r"\['fred', 'sec'\]"):
+        dq.require_sources_passed()
+    monkeypatch.setattr(dq, "trino_query", lambda sql: [("prices", 0), ("sec", 0), ("fred", 0)])
+    dq.require_sources_passed()
 
 
 @pytest.mark.parametrize("op,value,threshold,ok", [
@@ -173,3 +249,21 @@ def test_run_sql_file_skips_comment_only_statements(monkeypatch, tmp_path):
     f.write_text("-- header only;\nCREATE TABLE a AS SELECT 1;\n-- trailing comment\n")
     lake.run_sql_file(f)
     assert len(ran) == 1 and ran[0].strip().startswith("CREATE TABLE a")
+
+
+# ---------- lake: completion markers ----------
+
+def test_bronze_files_ignores_loads_without_completion_marker(monkeypatch, tmp_path):
+    monkeypatch.setattr(lake, "_s3", lambda: fs.SubTreeFileSystem(str(tmp_path), fs.LocalFileSystem()))
+    def put(path, obj):  # local disk needs parent folders, S3 does not
+        f = tmp_path / "lakehouse" / path
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("{}")
+    monkeypatch.setattr(lake, "put_json", put)
+    for day in ("2026-01-03", "2026-01-10"):
+        lake.put_json(f"bronze/alpha_vantage/weekly_adjusted/load_date={day}/AAA.json", {})
+    lake.mark_complete("alpha_vantage", "2026-01-03")  # 2026-01-10 load died halfway
+    assert [d for d, _, _ in lake.bronze_files("alpha_vantage/weekly_adjusted")] == ["2026-01-03"]
+    assert lake.latest_bronze("alpha_vantage/weekly_adjusted")["AAA"].endswith("2026-01-03/AAA.json")
+    lake.mark_existing_complete()
+    assert lake.latest_bronze("alpha_vantage/weekly_adjusted")["AAA"].endswith("2026-01-10/AAA.json")

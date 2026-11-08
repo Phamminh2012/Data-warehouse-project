@@ -131,7 +131,7 @@ Owner M2 · Grain: company version · Source: `sec_company` + `sec_former_names`
 
 | Column | Type | Description |
 |---|---|---|
-| company_key | integer | Surrogate key (one per version) |
+| company_key | bigint | Surrogate key (one per version): hash of cik + valid_from, so it is stable across rebuilds |
 | ticker, cik, name | | Natural keys + name valid in this version |
 | sic_code, sic_description, exchange | varchar | SEC attributes |
 | sub_industry | varchar | Semiconductors / Software / Hardware & Networking / Internet & IT Services |
@@ -166,7 +166,7 @@ Owner M2 · Grain: company × fiscal quarter · Source: `sec_quarterly`
 
 | Column | Type | Description |
 |---|---|---|
-| company_key | integer | FK (version valid at period end) |
+| company_key | bigint | FK (version valid at period end) |
 | fiscal_year, fiscal_quarter | bigint | Company's own fiscal calendar |
 | calendar_quarter | varchar | Calendar quarter the period mostly covers (peer alignment) |
 | period_end_date_key | bigint | |

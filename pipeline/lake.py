@@ -18,6 +18,10 @@ TRINO_HOST = os.getenv("TRINO_HOST", "localhost")
 TRINO_PORT = int(os.getenv("TRINO_PORT", "8080"))
 
 
+class NonRetryable(RuntimeError):
+    """A failure that retrying cannot fix (quota, bad key, failed data quality). The DAGs fail without retry."""
+
+
 def seed(name: str) -> pd.DataFrame:
     return pd.read_csv(ROOT / "seeds" / f"{name}.csv")
 
@@ -50,21 +54,47 @@ def exists(path: str) -> bool:
     return _s3().get_file_info(f"{BUCKET}/{path}").type != fs.FileType.NotFound
 
 
+def _files(prefix: str) -> list[str]:
+    sel = fs.FileSelector(f"{BUCKET}/{prefix}", recursive=True, allow_not_found=True)
+    return [i.path.removeprefix(f"{BUCKET}/") for i in _s3().get_file_info(sel) if i.type == fs.FileType.File]
+
+
+def mark_complete(source: str, load_date: str) -> None:
+    """Written last by each extract: Silver only reads loads that finished."""
+    put_json(f"bronze/{source}/_complete/{load_date}.json", {"load_date": load_date})
+
+
+def mark_existing_complete() -> None:
+    """One-time upgrade: trust every load that existed before completion markers were introduced."""
+    for source in ("alpha_vantage", "sec", "fred"):
+        for d in {p.split("load_date=")[1].split("/")[0] for p in _files(f"bronze/{source}") if "load_date=" in p}:
+            mark_complete(source, d)
+
+
 def bronze_files(prefix: str) -> list[tuple[str, str, str]]:
-    """All (load_date, key, path) under bronze/<prefix>, oldest load first."""
-    sel = fs.FileSelector(f"{BUCKET}/bronze/{prefix}", recursive=True, allow_not_found=True)
+    """All (load_date, key, path) under bronze/<prefix> from complete loads only, oldest load first."""
+    done = {Path(p).stem for p in _files(f"bronze/{prefix.split('/')[0]}/_complete")}
     out = []
-    for info in _s3().get_file_info(sel):
-        if info.type == fs.FileType.File:
-            path = info.path.removeprefix(f"{BUCKET}/")
-            load_date = path.split("load_date=")[1].split("/")[0]
+    for path in _files(f"bronze/{prefix}"):
+        load_date = path.split("load_date=")[1].split("/")[0]
+        if load_date in done:
             out.append((load_date, Path(path).stem, path))
     return sorted(out)
 
 
 def latest_bronze(prefix: str) -> dict[str, str]:
-    """key -> path of the newest load of that key (a key that failed today keeps yesterday's file)."""
+    """key -> path of the newest complete load of that key."""
     return {key: path for _, key, path in bronze_files(prefix)}
+
+
+def backup(dest: str) -> None:
+    """Copy the whole bucket (Bronze history + Iceberg data/metadata) to a local folder. See backup.sh."""
+    fs.copy_files(BUCKET, dest, source_filesystem=_s3(), destination_filesystem=fs.LocalFileSystem())
+
+
+def restore(src: str) -> None:
+    ensure_bucket()
+    fs.copy_files(src, BUCKET, source_filesystem=fs.LocalFileSystem(), destination_filesystem=_s3())
 
 
 # ---------- Silver ----------
@@ -96,6 +126,27 @@ def trino_query(sql: str) -> list[tuple]:
         cur = conn.cursor()
         cur.execute(sql)
         return cur.fetchall()
+
+
+def snapshots(tables: list[str]) -> dict[str, int | None]:
+    """Current snapshot of each 'schema.table' (None if it does not exist yet), to roll back to."""
+    out = {}
+    for t in tables:
+        schema, name = t.split(".")
+        try:
+            rows = trino_query(f'SELECT snapshot_id FROM iceberg.{schema}."{name}$refs" WHERE name = \'main\'')
+            out[t] = rows[0][0] if rows else None
+        except Exception:  # table does not exist yet
+            out[t] = None
+    return out
+
+
+def rollback(snaps: dict[str, int | None]) -> None:
+    """Restore the data of each table to its snapshot. Iceberg keeps the newest schema, so a column added by
+    the rolled-back write reads as NULL. Tables that did not exist before are left as they are."""
+    for t, snap in snaps.items():
+        if snap is not None:
+            trino_query(f"ALTER TABLE iceberg.{t} EXECUTE rollback_to_snapshot({snap})")
 
 
 def run_sql_file(path: Path) -> None:
