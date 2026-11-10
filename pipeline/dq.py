@@ -3,10 +3,14 @@ Each check is one SQL returning one number, compared against a threshold.
 'error' failures roll the checked tables back to their last snapshot and fail the task without retry;
 Gold only builds when the latest run of every source group passed. 'warn' only records."""
 import operator
+import os
+import uuid
+from datetime import datetime, timezone
 
 from pipeline.lake import NonRetryable, rollback, trino_query
 
 S, G = "iceberg.silver", "iceberg.gold"
+LINEAGE_NAMESPACE = "trino://trino:8080"  # what Airflow and the SQL parser name Trino tables
 OPS = {">=": operator.ge, "<=": operator.le, "==": operator.eq}
 
 # group -> [(layer, table, check, sql, op, threshold, severity)]
@@ -83,7 +87,7 @@ def run(group: str, rollback_to: dict[str, int | None] | None = None) -> None:
     """rollback_to: snapshots taken before the checked tables were written (lake.snapshots)."""
     for stmt in DDL:
         trino_query(stmt)
-    rows, errors = [], []
+    rows, errors, results = [], [], []
     for layer, table, name, sql, op, threshold, severity in CHECKS[group]:
         try:
             value = trino_query(sql)[0][0]
@@ -94,16 +98,49 @@ def run(group: str, rollback_to: dict[str, int | None] | None = None) -> None:
         print(f"[{'PASS' if passed else severity.upper()}] {table}.{name} = {value} (want {op} {threshold})")
         if not passed and severity == "error":
             errors.append(name)
+        results.append((layer, table, name, severity, op, threshold, value, passed))
         rows.append("(current_timestamp, " + ", ".join([
             _sql_str(group), _sql_str(layer), _sql_str(table), _sql_str(name), _sql_str(severity),
             "NULL" if value is None else f"DOUBLE '{float(value)}'", _sql_str(op),
             f"DOUBLE '{float(threshold)}'", "true" if passed else "false"]) + ")")
     trino_query("INSERT INTO iceberg.ops.dq_results VALUES " + ", ".join(rows))
+    emit_lineage(group, results, failed=bool(errors))
     if errors:
         if rollback_to:
             rollback(rollback_to)
         raise NonRetryable(f"Data quality errors in {group}: {errors}"
                            + (f"; rolled back {sorted(rollback_to)}" if rollback_to else ""))
+
+
+def emit_lineage(group: str, results: list, failed: bool) -> None:
+    """Send the check results to Marquez as a dataQualityAssertions facet on each checked table, so the
+    lineage graph shows pass/fail next to the data. Datasets use the same namespace/name as the Airflow
+    tasks and the Gold SQL parser, so the results attach to the existing nodes. Lineage is best effort:
+    it never fails or hides a check result."""
+    url = os.environ.get("OPENLINEAGE_URL")
+    if not url:
+        return
+    try:
+        from openlineage.client import OpenLineageClient
+        from openlineage.client.event_v2 import InputDataset, Job, Run, RunEvent, RunState
+        from openlineage.client.facet_v2 import data_quality_assertions_dataset as dqa
+
+        by_table = {}
+        for layer, table, name, severity, op, threshold, value, passed in results:
+            by_table.setdefault(f"iceberg.{layer}.{table}", []).append(dqa.Assertion(
+                assertion=name, success=passed, severity=severity,
+                expected=f"{op} {threshold:g}", actual=None if value is None else f"{float(value):g}"))
+        inputs = [InputDataset(namespace=LINEAGE_NAMESPACE, name=name,
+                               inputFacets={"dataQualityAssertions": dqa.DataQualityAssertionsDatasetFacet(assertions=a)})
+                  for name, a in by_table.items()]
+        OpenLineageClient(config={"transport": {"type": "http", "url": url}}).emit(RunEvent(
+            eventType=RunState.FAIL if failed else RunState.COMPLETE,
+            eventTime=datetime.now(timezone.utc).isoformat(),
+            run=Run(runId=str(uuid.uuid4())),
+            job=Job(namespace="lakehouse", name=f"data_quality.{group}"),
+            inputs=inputs, producer="https://github.com/lakehouse/pipeline/dq"))
+    except Exception as e:
+        print(f"lineage not sent: {type(e).__name__}: {e}")
 
 
 SOURCES = ("prices", "sec", "fred")

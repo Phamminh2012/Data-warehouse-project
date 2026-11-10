@@ -6,6 +6,7 @@ x-lake-env: &lake-env
   CATALOG_URI: postgresql+psycopg2://lake:lake@postgres:5432/iceberg_catalog
   TRINO_HOST: trino
   TRINO_PORT: "8080"
+  OPENLINEAGE_URL: http://marquez:5000  # data quality results -> Marquez (pipeline/dq.py)
 
 services:
   postgres:

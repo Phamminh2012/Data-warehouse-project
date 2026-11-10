@@ -46,7 +46,7 @@ FRED          ─┘                                                            
 | Apache Iceberg | Table format: snapshots give time travel and change tracking | – |
 | Trino | SQL engine: builds Gold, serves the app | http://localhost:8080 |
 | Airflow 3 | Orchestration, 4 DAGs | http://localhost:8081 |
-| Marquez | Data lineage UI (OpenLineage) | http://localhost:3000 |
+| Marquez | Data lineage UI (OpenLineage); data quality results appear per table (Quality column, `data_quality.<group>` jobs) | http://localhost:3000 |
 | Streamlit | The DSS app | **http://localhost:8501** |
 
 **Gold schema (fact constellation):** `dim_date`, `dim_company` (SCD Type 2),

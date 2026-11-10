@@ -121,6 +121,12 @@ def test_sec_requires_contact_in_user_agent(monkeypatch):
 
 # ---------- dq.run ----------
 
+@pytest.fixture(autouse=True)
+def no_lineage(monkeypatch):
+    """The container sets OPENLINEAGE_URL; unit tests must not post to Marquez."""
+    monkeypatch.delenv("OPENLINEAGE_URL", raising=False)
+
+
 def run_dq(monkeypatch, checks, results, inserts):
     """Run group 't' with fake Trino. results: sql -> value or Exception. INSERTs are appended to inserts."""
 
@@ -173,6 +179,36 @@ def test_dq_error_rolls_back_to_snapshot_before_the_write(monkeypatch):
         monkeypatch.setitem(dq.CHECKS, "t", checks)
         dq.run("t", {"silver.x": 42})
     assert rolled == [{"silver.x": 42}]
+
+
+def test_dq_results_reach_lineage_as_assertions_per_table(monkeypatch):
+    client = pytest.importorskip("openlineage.client")
+    sent = []
+    monkeypatch.setenv("OPENLINEAGE_URL", "http://marquez:5000")
+    monkeypatch.setattr(client.OpenLineageClient, "emit", lambda self, event: sent.append(event))
+    checks = [("silver", "x", "a", "SQL_A", ">=", 22, "error"),
+              ("silver", "x", "b", "SQL_B", "==", 0, "warn"),
+              ("gold", "y", "c", "SQL_C", "==", 0, "error")]
+    with pytest.raises(RuntimeError):
+        run_dq(monkeypatch, checks, {"SQL_A": 21, "SQL_B": 0, "SQL_C": Exception("missing")}, [])
+    (event,) = sent
+    assert event.eventType.value == "FAIL" and event.job.name == "data_quality.t"
+    got = {i.name: [(a.assertion, a.success, a.expected, a.actual)
+                    for a in i.inputFacets["dataQualityAssertions"].assertions] for i in event.inputs}
+    assert got == {"iceberg.silver.x": [("a", False, ">= 22", "21"), ("b", True, "== 0", "0")],
+                   "iceberg.gold.y": [("c", False, "== 0", None)]}
+    assert {i.namespace for i in event.inputs} == {"trino://trino:8080"}
+
+
+def test_lineage_failure_never_breaks_the_checks(monkeypatch):
+    client = pytest.importorskip("openlineage.client")
+    monkeypatch.setenv("OPENLINEAGE_URL", "http://marquez:5000")
+
+    def down(self, event):
+        raise ConnectionError("marquez down")
+    monkeypatch.setattr(client.OpenLineageClient, "emit", down)
+    inserts = run_dq(monkeypatch, [("silver", "x", "w", "SQL_W", "==", 0, "warn")], {"SQL_W": 0}, [])
+    assert len(inserts) == 1
 
 
 def test_dq_warn_failure_does_not_roll_back(monkeypatch):
