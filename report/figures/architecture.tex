@@ -1,0 +1,42 @@
+% Architecture figure. Every node has an explicit position, so nothing can overlap.
+\begin{tikzpicture}[
+  font=\footnotesize, >={Stealth[length=2mm]},
+  box/.style={draw=accent,fill=pale,rounded corners=2pt,align=center,minimum height=1.2cm,text width=1.8cm,inner sep=3pt},
+  src/.style={box,fill=white,minimum height=0.95cm},
+  layer/.style={box,fill=accent!14,draw=ink},
+  wide/.style={box,minimum height=0.8cm},
+  flow/.style={->,thick,color=ink},
+  side/.style={->,thick,dashed,color=accent},
+  lab/.style={font=\scriptsize,color=ink,inner sep=1.5pt}]
+% lakehouse frame (drawn first, behind the layer boxes)
+\draw[draw=accent,dashed,rounded corners=4pt,fill=accent!4] (3.2,0.35) rectangle (11.8,2.55);
+\node[lab] at (7.5,2.27) {Lakehouse on RustFS (S3) with Apache Iceberg tables};
+% sources
+\node[src] (av)   at (1.0,2.45)  {Alpha Vantage\\\scriptsize weekly prices};
+\node[src] (sec)  at (1.0,1.20)  {SEC EDGAR\\\scriptsize XBRL filings};
+\node[src] (fred) at (1.0,-0.05) {FRED\\\scriptsize macro series};
+% layers
+\node[layer] (br) at (4.4,1.2)  {\textbf{Bronze}\\\scriptsize raw JSON};
+\node[layer] (si) at (7.5,1.2)  {\textbf{Silver}\\\scriptsize cleaned tables};
+\node[layer] (go) at (10.6,1.2) {\textbf{Gold}\\\scriptsize star schema};
+% serving
+\node[box] (tr)  at (13.9,1.2) {Trino\\\scriptsize SQL engine};
+\node[box,fill=accent!28,draw=ink] (app) at (13.9,3.25) {\textbf{Streamlit}\\\scriptsize DSS app};
+\node[lab,font=\scriptsize\itshape,align=center] at (13.9,4.3) {Portfolio Manager,\\Committee, analysts};
+% orchestration
+\node[wide,text width=9.3cm] (af) at (7.05,3.25) {\textbf{Apache Airflow 3} runs every step: three source DAGs, then the Gold DAG};
+% quality and lineage
+\node[wide,text width=4.0cm,minimum height=1.1cm] (dq) at (9.05,-1.45) {\textbf{Data quality checks}\\\scriptsize 18 checks after each load;\\a failed check rolls the tables back};
+\node[wide,text width=1.9cm,minimum height=1.1cm] (mq) at (13.9,-1.45) {\textbf{Marquez}\\\scriptsize lineage, quality};
+% data flow
+\draw[thick,color=ink] (av.east) -- (2.55,2.45) -- (2.55,-0.05) -- (fred.east);
+\draw[flow] (sec.east) -- node[lab,above,pos=0.72] {1} (br.west);
+\draw[flow] (br.east) -- node[lab,above] {2} (si.west);
+\draw[flow] (si.east) -- node[lab,above] {3} (go.west);
+\draw[flow] (go.east) -- node[lab,above] {4} (tr.west);
+\draw[flow] (tr.north) -- (app.south);
+% quality and lineage flow
+\draw[side] (si.south) -- (si.south |- dq.north);
+\draw[side] (go.south) -- (go.south |- dq.north);
+\draw[side] (dq.east) -- (mq.west);
+\end{tikzpicture}

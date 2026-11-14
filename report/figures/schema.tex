@@ -1,0 +1,51 @@
+% Star schema figure: dimensions on the sides, fact tables in the middle column.
+% Each table is one node holding a tabular with a coloured header and striped rows.
+\definecolor{cfact}{HTML}{5B6770}
+\definecolor{ccomp}{HTML}{F28C38}
+\definecolor{cdate}{HTML}{D9553F}
+\definecolor{cind}{HTML}{3E8ED0}
+\newcommand{\schematable}[4]{% colour, width, title, rows
+  \footnotesize\sffamily
+  \begin{tabular}{@{}>{\raggedright\arraybackslash\hspace{5pt}}p{#2}@{}}
+  \rowcolor{#1}[0pt][0pt]\multicolumn{1}{@{}>{\centering\arraybackslash}p{#2}@{}}{\rule[-4pt]{0pt}{14pt}\color{white}\bfseries #3}\\
+  #4
+  \end{tabular}}
+\newcommand{\zr}[1]{\rowcolor{#1!14}[0pt][0pt]}
+\begin{tikzpicture}[font=\footnotesize,
+  tbl/.style={inner sep=0pt,anchor=north west,draw=#1,line width=0.8pt},
+  link/.style={draw=cfact,line width=1.1pt}]
+% dimensions, left
+\node[tbl=ccomp] (comp) at (0,-1.6) {\schematable{ccomp}{4.0cm}{DIM\_COMPANY (SCD 2)}{
+  \zr{ccomp}company\_key (PK)\\ ticker, cik, name\\ \zr{ccomp}sub\_industry, exchange\\ valid\_from, valid\_to\\ \zr{ccomp}is\_current\\}};
+\node[tbl=cind] (ind) at (0,-9.6) {\schematable{cind}{4.0cm}{DIM\_INDICATOR}{
+  \zr{cind}indicator\_key (PK)\\ series\_id, name\\ \zr{cind}frequency, unit\\ release\_lag\_months\\}};
+% facts, middle
+\node[tbl=cfact] (wk) at (5.3,0) {\schematable{cfact}{4.9cm}{FACT\_STOCK\_WEEKLY}{
+  \zr{cfact}\emph{grain: company $\times$ week}\\ company\_key (FK)\\ \zr{cfact}date\_key (FK)\\ adj\_close, weekly\_return\\ \zr{cfact}volatility\_52w, return\_26w\\}};
+\node[tbl=cfact] (fin) at (5.3,-3.2) {\schematable{cfact}{4.9cm}{FACT\_FINANCIALS}{
+  \zr{cfact}\emph{grain: company $\times$ fiscal quarter}\\ company\_key (FK)\\ \zr{cfact}period\_end\_date\_key (FK)\\ first\_filed\_date\_key (FK)\\ \zr{cfact}revenue\_ttm, net\_margin\_ttm\\ roe\_ttm, debt\_to\_equity\\}};
+\node[tbl=cfact] (mon) at (5.3,-6.85) {\schematable{cfact}{4.9cm}{FACT\_COMPANY\_MONTHLY}{
+  \zr{cfact}\emph{grain: company $\times$ month end}\\ company\_key (FK)\\ \zr{cfact}month\_key (FK)\\ fundamentals, prices, macro\\ \zr{cfact}five pillar scores (0--100)\\ fwd\_return\_3m (evaluation only)\\}};
+\node[tbl=cfact] (mac) at (5.3,-10.5) {\schematable{cfact}{4.9cm}{FACT\_MACRO}{
+  \zr{cfact}\emph{grain: indicator $\times$ date}\\ indicator\_key (FK)\\ \zr{cfact}date\_key (FK)\\ available\_date\_key (FK)\\ \zr{cfact}value, yoy\_change\\}};
+% date dimension, right
+\node[tbl=cdate] (date) at (11.6,-2.6) {\schematable{cdate}{4.0cm}{DIM\_DATE}{
+  \zr{cdate}date\_key (PK)\\ full\_date\\ \zr{cdate}year, quarter, month\\ week\_of\_year\\ \zr{cdate}is\_month\_end\\}};
+% reading notes
+\node[anchor=north west,draw=cfact!60,rounded corners=3pt,line width=0.7pt,fill=white,
+      text width=3.75cm,inner sep=6pt,align=left,font=\footnotesize\sffamily] at (11.6,-6.3) {%
+  {\small\bfseries Reading the model}\\[4pt]
+  \textbullet\ Four fact tables share the conformed dimensions dim\_date and dim\_company (fact constellation).\\[4pt]
+  \textbullet\ dim\_company is SCD Type 2: a new row is added when name, SIC code, exchange, fiscal year end or sub-industry changes.\\[4pt]
+  \textbullet\ Fundamentals join prices by filing date, so there is no lookahead bias.};
+% links: company -> facts
+\draw[link] (comp.east) -- (4.65,0 |- comp.east);
+\draw[link] (4.65,0 |- wk.west) -- (4.65,0 |- mon.west);
+\foreach \t in {wk,fin,mon} \draw[link] (4.65,0 |- \t.west) -- (\t.west);
+% indicator -> fact_macro
+\draw[link] (ind.east) -- (4.65,0 |- ind.east) |- (mac.west);
+% facts -> date
+\draw[link] (10.95,0 |- wk.east) -- (10.95,0 |- mac.east);
+\foreach \t in {wk,fin,mon,mac} \draw[link] (\t.east) -- (10.95,0 |- \t.east);
+\draw[link] (10.95,0 |- date.west) -- (date.west);
+\end{tikzpicture}

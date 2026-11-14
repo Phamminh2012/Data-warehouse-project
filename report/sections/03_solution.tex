@@ -1,0 +1,157 @@
+\section{Proposed solution}
+\label{sec:solution}
+
+\subsection{Overview}
+The solution is a data-driven and model-driven (compound) DSS~\cite{turban}. A lakehouse integrates the three data sources into a point-in-time-correct star schema; an interactive application on top of it lets the decision maker filter, compare, score, explain and backtest. Figure~\ref{fig:arch} shows the architecture.
+
+\begin{figure}[H]
+\centering
+\input{figures/architecture}
+\caption{Architecture of the solution. Solid arrows show the data flow: (1) extraction with Python \texttt{requests}, (2) cleaning with pandas, (3) dimensional modelling with Trino SQL, (4) queries from the application. Dashed arrows show quality checks and lineage. The Iceberg catalog is stored in PostgreSQL.}
+\label{fig:arch}
+\end{figure}
+
+\subsection{Technology choices}
+\begin{table}[H]
+\centering
+\caption{Components of the lakehouse and why they were chosen}
+\label{tab:tech}
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+\textbf{Component} & \textbf{Role and reason}\\
+\midrule
+RustFS & S3-compatible object storage for raw files and Iceberg data files. Chosen because MinIO stopped publishing Docker images in 2025.\\
+Apache Iceberg~\cite{iceberg} & Open table format. Every write creates a snapshot, which gives time travel, change tracking and rollback.\\
+PostgreSQL & JDBC catalog for Iceberg, and metadata store for Airflow and Marquez.\\
+Trino~\cite{trino} & Distributed SQL engine: builds the Gold layer and serves the application's queries.\\
+Apache Airflow 3~\cite{airflow} & Orchestration: schedules, retries, dependencies between source pipelines and the Gold build.\\
+Marquez / OpenLineage~\cite{openlineage} & Data lineage graph (table and column level) and data quality results per table.\\
+Streamlit~\cite{streamlit} & Interactive web application with native sliders. Chosen over Power BI, which is Windows-only and has no native Trino connector.\\
+Docker Compose & The whole system starts with one command on any machine.\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Data sources}
+\begin{table}[H]
+\centering
+\caption{Data sources. For SEC, the row count is the derived quarterly values; the 24,141 raw XBRL facts are also kept.}
+\label{tab:sources}
+\begin{tabularx}{\linewidth}{@{}p{2.3cm}Xp{2.0cm}r@{}}
+\toprule
+\textbf{Source} & \textbf{Content} & \textbf{Frequency} & \textbf{Silver rows}\\
+\midrule
+Alpha Vantage~\cite{alphavantage} & Weekly adjusted series: open, high, low, close, adjusted close, volume, dividend for 22 tickers since 2015 & Weekly & 13,618\\
+SEC EDGAR~\cite{sec} & Company facts (XBRL): revenue, net income, operating cash flow, assets, liabilities, equity, long-term debt; submissions: name, SIC code, exchange, former names & Quarterly & 6,974\\
+FRED~\cite{fred} & Fed funds rate, 10-year Treasury yield, 10Y--2Y spread, CPI, unemployment, real GDP, VIX, consumer sentiment, semiconductor production, computer and electronics orders & Daily to quarterly & 1,546\\
+Seed files & Sub-industry of each company, XBRL tag fallbacks, FRED series list with publication lags & Static & --\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Lakehouse layers}
+\begin{itemize}
+\item \textbf{Bronze} keeps the raw API responses unchanged as JSON, partitioned by source and load date (\code{bronze/<source>/<dataset>/load_date=YYYY-MM-DD/}). A completion marker is written last, so a half-finished load is never read.
+\item \textbf{Silver} holds cleaned, typed Iceberg tables: weekly prices, company information, former company names, raw XBRL facts, derived fiscal quarters, macro observations and the series list. The SEC logic turns year-to-date values into single quarters, derives the fourth quarter as the fiscal year minus the first nine months, keeps the latest value of restated periods together with the date the period was \emph{first} filed, and chooses one XBRL tag per company and metric so that a series never switches definition.
+\item \textbf{Gold} is the dimensional model of Section~\ref{sec:model}, built with Trino SQL.
+\end{itemize}
+Section~\ref{sec:dataflow} follows one load through the three layers step by step, with the code of each step.
+
+\subsection{Dimensional model}
+\label{sec:model}
+The Gold layer follows Kimball's four-step design~\cite{kimball}.
+
+\paragraph{Step 1 -- business process.} Evaluating and selecting technology stocks each quarter, modelled as four processes: weekly trading, quarterly financial reporting, macroeconomic observation, and a monthly company snapshot used for ranking.
+
+\paragraph{Step 2 -- grain.} Table~\ref{tab:grain} states what one row of each fact table represents. The monthly snapshot is the table the application reads; the other three keep the atomic history.
+\begin{table}[H]
+\centering
+\caption{Grain and size of the fact tables}
+\label{tab:grain}
+\begin{tabularx}{\linewidth}{@{}lXlr@{}}
+\toprule
+\textbf{Fact table} & \textbf{Grain} & \textbf{Type} & \textbf{Rows}\\
+\midrule
+\code{fact_stock_weekly} & one company $\times$ one week & transaction & 12,380\\
+\code{fact_financials} & one company $\times$ one fiscal quarter & transaction & 1,066\\
+\code{fact_macro} & one indicator $\times$ one observation date & transaction & 1,546\\
+\code{fact_company_monthly} & one company $\times$ one month end & periodic snapshot & 2,620\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Step 3 -- dimensions.} \code{dim_date} (6,574 days, calendar attributes only, because fiscal calendars differ by company), \code{dim_company} (36 versions of 20 companies) and \code{dim_indicator} (10 series). \code{dim_date} and \code{dim_company} are conformed dimensions shared by several facts, so the schema is a \emph{fact constellation} (Figure~\ref{fig:schema}).
+
+\code{dim_company} is a Slowly Changing Dimension of Type~2. A new version starts whenever the name, SIC code, exchange, fiscal year end or sub-industry changes; the SEC list of former names adds versions from before the data began. For example, Meta Platforms has a version named ``Facebook Inc'' valid from 2005-05-06 to 2021-10-27. The surrogate key is a hash of the company identifier (CIK) and the version start date, so it stays the same when the table is rebuilt. \code{valid_to} is inclusive (the day before the next version starts).
+
+\paragraph{Step 4 -- facts.}
+\begin{itemize}
+\item \code{fact_stock_weekly}: prices, volume, dividend, weekly return, 13- and 52-week volatility, 10- and 40-week moving averages, 26- and 52-week returns, excess return versus QQQ and versus sub-industry peers.
+\item \code{fact_financials}: revenue, net income, operating cash flow, total assets and liabilities, equity, long-term debt; derived trailing-twelve-month (TTM) revenue and net income, year-over-year revenue growth, net margin, return on equity, debt-to-equity, debt ratio; the first and last filing dates and a restatement flag.
+\item \code{fact_macro}: value, year-over-year change, observation date and \emph{available date} (observation date plus the series' publication lag).
+\item \code{fact_company_monthly}: for each month end, the latest prices, the latest fundamentals \emph{already filed}, the latest macro values \emph{already published}, the five pillar scores, and the realised forward 3-month returns of the company, QQQ and SPY, which are used only to evaluate decisions and never as an input.
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\input{figures/schema}
+\caption{Gold layer: four fact tables (grey) around the conformed dimensions \texttt{dim\_company} and \texttt{dim\_date}; \texttt{dim\_indicator} belongs to \texttt{fact\_macro}. PK = primary key, FK = foreign key.}
+\label{fig:schema}
+\end{figure}
+
+\paragraph{Point-in-time joins.} Financial statements are joined to a month end by their first filing date, never by the end of the fiscal period:
+\begin{equation}
+\text{fund}(c,m) = \text{fundamentals of the latest quarter } q \text{ of company } c \text{ with } \text{first\_filed}(q) \le m .
+\end{equation}
+In the same way, a macro value is used from its available date, and the company version is the one valid on the month end. A data quality check counts any row whose filing date is later than its month (\code{lookahead_violations}) and must return 0.
+
+\subsection{Decision models}
+\label{sec:models}
+The model base contains a scoring model, a selection rule, and a backtest with a simulation baseline. In the course's classification they are \emph{tactical} models: they help middle managers allocate a resource (the capital of the technology allocation) on a recurring basis~\cite{turban}.
+
+\paragraph{Pillar scores.} Each pillar is a percentile from 0 to 100 \emph{within the company's sub-industry} in the same month, so a chipmaker is compared only with chipmakers. For an input $x$ of company $c$ among the $n$ peers with a value in month $m$:
+\begin{equation}
+r(x_c) = 100 \cdot \frac{\#\{\, j : x_j < x_c \,\}}{n - 1}.
+\end{equation}
+For inputs where lower is better (debt, volatility) the order is reversed. The pillars are: growth (year-over-year revenue growth), profitability (average of net margin and return on equity percentiles), health (average of debt-to-equity and debt ratio percentiles), risk (52-week volatility, lower is better) and momentum (26-week price return). Weekly volatility is annualised as $\sigma_{52w} = \operatorname{sd}(r_{t-51},\dots,r_t)\sqrt{52}$.
+
+\paragraph{Composite score.} With the PM's weights $w_p$ (defaults 30, 25, 15, 10 and 20), the composite score is the weighted average of the pillars that are available, so a missing value does not push a company to zero:
+\begin{equation}
+S_c = \frac{\sum_{p} w_p\, s_{c,p}\, \mathbf{1}[s_{c,p}\ \text{available}]}{\sum_{p} w_p\, \mathbf{1}[s_{c,p}\ \text{available}]} .
+\end{equation}
+
+\paragraph{Selection rule.} Rank companies by $S_c$, then take the top $N$ while holding at most $K$ companies from the same sub-industry (default $N=5$, $K=2$).
+
+\paragraph{Backtest.} At each quarter end $t$, the rule is applied using only data available at $t$. The portfolio is bought at the first weekly close after $t$ and held in equal weights for three months, so its return is
+\begin{equation}
+R_t = \frac{1}{N}\sum_{c \in P_t} \left(\frac{P_{c,\,t+3m}}{P_{c,\,t}} - 1\right),
+\end{equation}
+where both prices are the first weekly close after the month end. QQQ, SPY and an equal-weight portfolio of all 20 companies are measured under the same entry rule. Over $T$ quarters spanning $Y$ years, the annualised return and the maximum drawdown are
+\begin{equation}
+\text{CAGR} = \Big(\prod_{t=1}^{T}(1+R_t)\Big)^{1/Y} - 1, \qquad
+\text{MDD} = \min_{t}\left(\frac{V_t}{\max_{s\le t} V_s} - 1\right),
+\end{equation}
+where $V_t$ is the portfolio value at quarter end $t$, starting from $V_0 = 1$.
+
+\paragraph{Random-portfolio baseline.} Because the 20 companies were chosen with today's knowledge (survivorship bias), even random picks from them may beat the market. The backtest therefore also simulates 500 portfolios that pick $N$ companies at random each quarter under the same sub-industry cap. The scoring adds value only if the strategy lies far to the right of this distribution.
+
+\subsection{Mapping to the DSS architecture}
+\begin{table}[H]
+\centering
+\caption{The solution in terms of the DSS subsystems and the AIS SIGDSS classification}
+\label{tab:dss}
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+\textbf{Subsystem} & \textbf{Implementation}\\
+\midrule
+Data management & Airflow pipelines, Bronze/Silver/Gold on Iceberg, star schema, Trino, quality checks with rollback, lineage in Marquez.\\
+Model management & Pillar scoring (SQL), composite score and selection rule, backtest and random-portfolio simulation, sensitivity analysis.\\
+User interface & Streamlit application with sliders, selectors, charts and tables.\\
+Knowledge-based & Not included (no rules engine or expert system).\\
+\midrule
+Classification & \emph{Compound DSS}: data-driven (warehouse, OLAP-style analysis) and model-driven (what-if analysis, sensitivity analysis and simulation). Not document-, knowledge- or communication-driven.\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+In terms of business analytics, the system is \emph{descriptive} (market overview, screener, comparison), partly \emph{diagnostic} (why each company is chosen; whether a result comes from the scoring or from the universe) and partly \emph{prescriptive} (a recommended shortlist with what-if and sensitivity analysis). It is not predictive: no model forecasts returns, and the backtest evaluates the rule on past data.

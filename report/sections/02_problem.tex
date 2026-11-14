@@ -1,0 +1,86 @@
+\section{Business problem definition}
+\label{sec:problem}
+
+\subsection{Context in the organization}
+The organization is an investment firm that manages S\&P 500 equity portfolios on behalf of its clients. Part of each portfolio is a technology allocation. Once a quarter, after the earnings season, the firm re-decides which of 20 large S\&P 500 technology companies the technology allocation should hold for the next quarter. The decision is recurring, it moves client money, and it has to be justified to an internal Investment Committee and, ultimately, to the clients.
+
+The environment of the decision has four properties that shape the solution:
+\begin{itemize}
+\item \textbf{Uncertainty.} Future returns are unknown. The realised return of a decision is only known three months later.
+\item \textbf{Heterogeneous data.} Prices are weekly; financial statements are quarterly, with different fiscal calendars (Apple's fiscal year ends in September, NVIDIA's in January), restatements, and several XBRL tags for the same concept; macro series are daily, monthly or quarterly and are published with a lag.
+\item \textbf{Timing.} A quarter's results become public only when the company files its 10-Q or 10-K report, weeks after the quarter ends. Using a value before its filing date would introduce lookahead bias.
+\item \textbf{Uncontrollable factors.} Interest rates, inflation, volatility (VIX) and the semiconductor cycle affect returns but are outside the manager's control~\cite{turban}.
+\end{itemize}
+
+\subsection{Decision makers}
+\begin{table}[H]
+\centering
+\caption{Decision makers and their role in the decision}
+\label{tab:actors}
+\begin{tabularx}{\linewidth}{@{}lXl@{}}
+\toprule
+\textbf{Actor} & \textbf{Role} & \textbf{Main pages used}\\
+\midrule
+Portfolio Manager (PM) & Primary decision maker: decides the holdings each quarter and sets the investment view (score weights). & Shortlist, Backtest\\
+Investment Committee & Approves the PM's proposal; needs a defensible explanation of why each company is chosen. & Shortlist (explanations), Backtest\\
+Equity analysts & Prepare the case: screen and compare candidates quarter by quarter. & Screener, Compare, Market overview\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Expected goals}
+\begin{enumerate}
+\item \textbf{Return:} pick the companies expected to return the most, measured against simply holding QQQ or SPY.
+\item \textbf{Speed:} produce a shortlist in under one hour instead of days of manual spreadsheet work.
+\item \textbf{Consistency and explainability:} score every company the same way on five pillars (growth, profitability, financial health, risk, momentum) and show why each company was chosen.
+\item \textbf{Point-in-time correctness:} use only data that was public at the decision date.
+\item \textbf{Macro awareness:} show rates, inflation and the semiconductor cycle next to the picks.
+\end{enumerate}
+
+\subsection{Problem analysis}
+Following the intelligence phase of Simon's decision-making process~\cite{turban}, the problem is analysed in three steps.
+
+\paragraph{Understanding the domain.} Section~2.1 describes the domain and its environment. The decision is taken by a small professional team, inside a mandate the firm has already set (a technology allocation in S\&P 500 portfolios), on a fixed quarterly calendar.
+
+\paragraph{Identifying the problem.} Today the shortlist is built by hand in spreadsheets, which takes days. The gap between the current and the desired situation is: scattered raw data, no integrated and trustworthy as-of-date view of the 20 companies, no consistent and explainable scoring, and no way to test whether a selection rule would have added value in the past.
+
+\paragraph{Defining the problem.} \emph{Every quarter, choose which of the 20 companies to hold in equal weights for the next three months so that the technology allocation outperforms QQQ/SPY, using only information public at the decision date, in a way the Investment Committee can verify.} Table~\ref{tab:variables} lists the variables of this problem in the terms of the course's modelling chapter~\cite{turban}.
+
+\begin{table}[H]
+\centering
+\caption{Variables of the decision problem}
+\label{tab:variables}
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+\textbf{Type} & \textbf{Variables}\\
+\midrule
+Decision variables (controlled by the PM) & Five pillar weights (0--100, step 5); number of holdings $N$ (3--10); maximum holdings per sub-industry (1--5); companies excluded from the universe; screening thresholds (minimum revenue growth and net margin, maximum debt-to-equity and volatility); decision month; backtest start year.\\
+Uncontrollable variables & Future prices and returns; company results and restatements; interest rates, inflation, GDP, unemployment, VIX, consumer sentiment; benchmark returns.\\
+Result variables & Composite score and rank; contribution of each pillar; next-quarter portfolio return; annualised return and volatility; maximum drawdown; share of quarters beating QQQ; share of random portfolios beating QQQ and the strategy.\\
+Constraints & Fixed universe of 20 companies; long-only, equal weights; diversification cap per sub-industry; at least one non-zero weight; only data public at the decision date; trading costs and taxes ignored.\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Classification of the decision}
+\paragraph{Semistructured problem.} Gorry and Scott Morton call a decision semistructured when some, but not all, of Simon's phases are structured~\cite{turban}. Table~\ref{tab:phases} shows that this is the case here: data gathering and the computation of indicators are fully structured and automated, while choosing the weights and the final holdings requires the PM's judgment.
+
+\begin{table}[H]
+\centering
+\caption{Structure of each phase of the decision}
+\label{tab:phases}
+\begin{tabularx}{\linewidth}{@{}llX@{}}
+\toprule
+\textbf{Phase} & \textbf{Structure} & \textbf{Reason}\\
+\midrule
+Intelligence & Largely structured & Data collection, metrics and quality checks are automated.\\
+Design & Partly structured & The alternatives (20 companies) and the scoring formula are fixed; the weights express the PM's investment view.\\
+Choice & Judgmental, supported & The system proposes a ranked shortlist; the PM and the Committee decide.\\
+Implementation & Not supported & The system does not place orders.\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Place in the decision support framework.} We place the decision in the cell \emph{semistructured $\times$ management control}. Turban's framework lists ``investment portfolio'' under structured strategic planning~\cite{turban}, but that refers to an optimisation with clearly defined objectives; here the objective weights are a matter of judgment. The decision is also not strategic: selecting stocks inside a fixed mandate is the efficient use of resources toward goals already set (management control in Anthony's taxonomy), while setting the mandate itself would be strategic planning.
+
+\paragraph{Who is supported.} The system gives \emph{personal support} to individuals at the middle-management level (the PM and the analysts) and supports the Committee only indirectly, by producing explanations it can review; it has no group-collaboration features. Because the same decision recurs every quarter, it is an \emph{institutional} DSS, like Turban's example of a portfolio management system~\cite{turban}.

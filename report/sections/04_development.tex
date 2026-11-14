@@ -1,0 +1,135 @@
+\section{Application development}
+\label{sec:dev}
+
+\subsection{Development approach}
+The system was built iteratively, in the spirit of prototyping and Inmon's ``build a portion, use it, adjust'' approach~\cite{inmon}: a full end-to-end version was first built and tested on synthetic data in the exact API formats, then run on real data, which exposed problems (missing debt tags, the current fiscal year being dropped) that were fixed with new tests. Every change was recorded in an activity log (\code{CODE_TRACKING.md}) and in Git.
+
+\subsection{Infrastructure}
+All services run with Docker Compose (\code{docker compose up -d --build}): PostgreSQL, RustFS, Trino, Airflow, Marquez with its web interface, and the Streamlit application. Credentials for the APIs are read from a local \code{.env} file that is not committed. Table~\ref{tab:ports} lists the user-facing services.
+
+\begin{table}[H]
+\centering
+\caption{User-facing services}
+\label{tab:ports}
+\begin{tabularx}{\linewidth}{@{}lXl@{}}
+\toprule
+\textbf{Service} & \textbf{Purpose} & \textbf{Address}\\
+\midrule
+Streamlit & The DSS application & \url{http://localhost:8501}\\
+Airflow & Pipeline runs, schedules, logs & \url{http://localhost:8081}\\
+Marquez & Lineage graph and data quality per table & \url{http://localhost:3000}\\
+Trino & SQL engine (also a command-line shell) & \url{http://localhost:8080}\\
+RustFS & Object storage console & \url{http://localhost:9001}\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Data pipeline and orchestration}
+Business logic lives in a Python package (\code{pipeline/}); the Airflow DAG file only connects the steps, so every step can also be run from the command line (\code{python -m pipeline.run <step>}). There are four DAGs (Table~\ref{tab:dags}). Each source DAG runs \emph{extract $\rightarrow$ snapshot Silver $\rightarrow$ Bronze to Silver $\rightarrow$ data quality}. When its quality checks pass it emits an Airflow \emph{asset}, which triggers the Gold DAG; the Gold DAG runs the eight SQL files in order and then the Gold quality checks.
+
+\begin{table}[H]
+\centering
+\caption{Airflow DAGs and schedules}
+\label{tab:dags}
+\begin{tabularx}{\linewidth}{@{}llX@{}}
+\toprule
+\textbf{DAG} & \textbf{Schedule} & \textbf{Reason}\\
+\midrule
+\code{av_weekly_prices} & Saturday 06:00 & Weekly prices change only after the Friday close.\\
+\code{sec_fundamentals} & 1st of each month & Filings are quarterly; a monthly pull catches each new filing.\\
+\code{fred_macro} & 2nd of each month & Monthly and quarterly series.\\
+\code{build_gold_snapshot} & When any source passes its checks & SQL only, runs in seconds.\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Rate limits.} The free Alpha Vantage plan allows 25 calls per day; the pipeline makes 22 calls (one per ticker) with a 13-second pause between calls, and skips tickers already downloaded on the same day, so a re-run after a failure does not use the quota again. SEC requests carry a User-Agent with a contact address, as SEC requires.
+
+\input{sections/04b_dataflow}
+
+\subsection{Reliability and idempotency}
+\begin{itemize}
+\item \textbf{Idempotent loads.} Each extract writes to the partition of the run's logical date, so a retry or re-run overwrites the same partition instead of creating a duplicate. A completion marker is written last, and Silver reads only complete loads.
+\item \textbf{Rollback on bad data.} Silver and Gold tables are snapshotted before they are written. If an \emph{error}-level quality check fails, the tables are rolled back to that snapshot with Iceberg's \code{rollback_to_snapshot}, so the application never shows data that failed its checks.
+\item \textbf{Cross-source gate.} Gold reads all three sources, so it is built only when the latest quality run of \emph{every} source passed, not only the one that triggered it.
+\item \textbf{Fail fast.} Quota errors, invalid API keys and failed quality checks cannot succeed on retry, so they fail immediately and a Telegram alert is sent; network errors and HTTP 5xx/429 responses are retried.
+\item \textbf{Secrets.} Alpha Vantage and FRED put the API key in the URL, so error messages and alerts never contain request URLs, and alert text is redacted.
+\item \textbf{Backups.} A script copies Bronze, the Iceberg files and the catalog database, and can restore them.
+\end{itemize}
+
+\subsection{Data quality, time travel and lineage}
+Eighteen checks run after every load (\ref{app:dq}): five on prices, four on SEC data, two on FRED data and seven on Gold. Each check is one SQL query returning one number compared with a threshold, with a severity: \emph{error} fails the pipeline and rolls back, \emph{warn} is only recorded. Every result is stored in the Iceberg table \code{ops.dq_results}, so quality can be queried and trended, and is also sent to Marquez as an OpenLineage data quality facet on the checked table. Figure~\ref{fig:lineage} shows the lineage graph: SEC raw files flow through Silver tables and Gold SQL jobs into \code{fact_company_monthly}, which is checked by the \code{data_quality} job.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{marquez_lineage.jpg}
+\caption{Lineage of \texttt{fact\_company\_monthly} in Marquez (table level, depth 2).}
+\label{fig:lineage}
+\end{figure}
+
+\subsection{The decision support application}
+The application has six pages that follow the analyst's workflow: overview $\rightarrow$ screen $\rightarrow$ compare $\rightarrow$ shortlist $\rightarrow$ backtest. All metrics and pillar scores are computed in the Gold layer; the application only filters, weights and plots, so every page shows the same numbers. The score weights are shared across pages.
+
+\paragraph{Market overview (Figure~\ref{fig:home}).} Shows the date of the latest prices and the result of the latest quality checks, the growth of \$100 for each sub-industry or company against QQQ and SPY over a selectable period, a risk-versus-return chart for the last 52 weeks and the latest snapshot of every company.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.86\linewidth,height=0.62\textheight,keepaspectratio]{app_home.jpg}
+\caption{Market overview page.}
+\label{fig:home}
+\end{figure}
+
+\paragraph{Screener (Figure~\ref{fig:screener}).} Filters the companies by sub-industry, minimum revenue growth, minimum net margin, maximum debt-to-equity and maximum volatility, using the fundamentals already filed at the selected month end.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\linewidth]{app_screener.jpg}
+\caption{Screener page with its filters in the sidebar.}
+\label{fig:screener}
+\end{figure}
+
+\paragraph{Compare (Figure~\ref{fig:compare}).} Compares two to four candidates quarter by quarter. Quarters are aligned on the calendar quarter, so companies with different fiscal years can be compared; restated quarters are flagged.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.86\linewidth,height=0.62\textheight,keepaspectratio]{app_compare.jpg}
+\caption{Compare page.}
+\label{fig:compare}
+\end{figure}
+
+\paragraph{Shortlist (Figure~\ref{fig:shortlist}).} The main decision page. The PM sets the five weights, the shortlist size and the sub-industry cap. The page shows the macro backdrop of the month, the top picks, a stacked bar chart of how much each pillar contributes to each pick's score (the explanation for the Committee), and the full ranking. A sensitivity chart shows how each company's rank changes when one pillar's weight moves from 0 to 100: picks whose line stays flat are the most defensible.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\linewidth,height=0.72\textheight,keepaspectratio]{app_shortlist.jpg}
+\caption{Shortlist page (November 2026, default weights): macro backdrop, why each company made the list, full ranking and sensitivity analysis.}
+\label{fig:shortlist}
+\end{figure}
+
+\paragraph{Backtest (Figures~\ref{fig:backtest} and~\ref{fig:robust}).} Applies the PM's current weights to every past quarter and compares the result with QQQ, SPY and the equal-weight universe. The PM can exclude companies (for example NVIDIA) to test whether the result survives without its biggest winners. The second part compares the strategy with 500 random portfolios.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\linewidth]{app_backtest_main.jpg}
+\caption{Backtest page: growth of \$10,000 and summary statistics.}
+\label{fig:backtest}
+\end{figure}
+
+\paragraph{Data quality (Figures~\ref{fig:dq} and~\ref{fig:timetravel}).} Answers the question ``can we trust the numbers?'': the latest result of every check, the pass rate over time, the version history of any Gold table with the number of rows changed in the latest version, and a link to the lineage graph.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.86\linewidth]{app_dq.jpg}
+\caption{Data quality page: latest result of the 18 checks.}
+\label{fig:dq}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.86\linewidth]{app_timetravel.jpg}
+\caption{Time travel: version history of \texttt{fact\_company\_monthly} (Iceberg snapshots).}
+\label{fig:timetravel}
+\end{figure}
+
+\subsection{Testing}
+37 automated unit tests run without Docker by replacing all input and output with test doubles. They cover the SEC quarter logic (year-to-date de-cumulation, the fourth quarter, restatements, the fiscal year in progress, tag choice), the extract logic (quota handling, skipping files already downloaded, API keys never appearing in errors or alerts), data quality (severity, rollback, the cross-source gate, lineage events), Silver parsing, and the backtest (entry timing, incomplete quarters, the sub-industry cap, annualisation, drawdown, random portfolios). The application pages were also run headless and reviewed visually.

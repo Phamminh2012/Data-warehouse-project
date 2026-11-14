@@ -1,0 +1,68 @@
+\clearpage
+\section{Data quality checks}
+\label{app:dq}
+{\small
+\begin{longtable}{@{}lllll@{}}
+\caption{The 18 data quality checks and their latest result (10 November 2026)}\label{tab:dqlist}\\
+\toprule
+\textbf{Table} & \textbf{Check} & \textbf{Rule} & \textbf{Severity} & \textbf{Value}\\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Table} & \textbf{Check} & \textbf{Rule} & \textbf{Severity} & \textbf{Value}\\
+\midrule
+\endhead
+silver.prices\_weekly & ticker\_count & $\ge 22$ & error & 22\\
+silver.prices\_weekly & null\_adj\_close & $= 0$ & error & 0\\
+silver.prices\_weekly & duplicate\_ticker\_weeks & $= 0$ & error & 0\\
+silver.prices\_weekly & weekly\_moves\_over\_50pct & $\le 3$ & warn & 0\\
+silver.prices\_weekly & days\_since\_latest\_week & $\le 10$ & warn & 4\\
+silver.sec\_quarterly & company\_count & $\ge 20$ & error & 20\\
+silver.sec\_quarterly & negative\_revenue\_quarters & $= 0$ & error & 0\\
+silver.sec\_quarterly & companies\_with\_32q\_revenue\_since\_2016 & $\ge 20$ & warn & 20\\
+silver.sec\_quarterly & restated\_pct & $\le 15$ & warn & 5.5\\
+silver.fred\_observations & series\_count & $\ge 10$ & error & 10\\
+silver.fred\_observations & stale\_series & $= 0$ & warn & 0\\
+gold.dim\_company & multiple\_current\_versions & $= 0$ & error & 0\\
+gold.dim\_company & duplicate\_company\_keys & $= 0$ & error & 0\\
+gold.dim\_company & versions\_ending\_before\_start & $= 0$ & error & 0\\
+gold.fact\_company\_monthly & companies\_in\_latest\_month & $\ge 20$ & error & 20\\
+gold.fact\_company\_monthly & lookahead\_violations & $= 0$ & error & 0\\
+gold.fact\_company\_monthly & companies\_missing\_fundamentals\_latest & $= 0$ & warn & 0\\
+gold.fact\_financials & q4\_negative\_revenue & $= 0$ & error & 0\\
+\bottomrule
+\end{longtable}}
+
+\section{Reproducing the results}
+\label{app:commands}
+Requirements: Docker Desktop with at least 8\,GB of memory, and free API keys for Alpha Vantage and FRED in \code{.env} (see \code{.env.example}).
+\begin{lstlisting}[language=bash]
+docker compose up -d --build                         # start the stack
+docker compose exec airflow python -m pipeline.run all   # load all data (22 Alpha Vantage calls)
+# or: unpause and trigger the three source DAGs in Airflow (http://localhost:8081)
+open http://localhost:8501                           # the DSS application
+docker compose exec -w /opt/project airflow pytest -q tests   # unit tests
+docker compose exec airflow python -m pipeline.run dq-gold    # re-run quality checks only
+./backup.sh                                          # back up Bronze, Iceberg files and catalog
+\end{lstlisting}
+The Alpha Vantage free plan allows 25 calls per day, so the price extract should run at most once a day; a re-run on the same day skips tickers already downloaded.
+
+\section{Gold tables}
+\begin{table}[H]
+\centering
+\caption{Gold tables (full column list in \texttt{docs/data\_catalog.md})}
+\label{tab:goldtables}
+\begin{tabularx}{\linewidth}{@{}llrX@{}}
+\toprule
+\textbf{Table} & \textbf{Type} & \textbf{Rows} & \textbf{Grain}\\
+\midrule
+dim\_date & dimension & 6,574 & one calendar day\\
+dim\_company & dimension (SCD2) & 36 & one version of one company\\
+dim\_indicator & dimension & 10 & one FRED series\\
+fact\_stock\_weekly & fact & 12,380 & company $\times$ week\\
+fact\_financials & fact & 1,066 & company $\times$ fiscal quarter\\
+fact\_macro & fact & 1,546 & indicator $\times$ observation date\\
+fact\_company\_monthly & periodic snapshot & 2,620 & company $\times$ month end (Jan 2016 -- Nov 2026)\\
+\bottomrule
+\end{tabularx}
+\end{table}

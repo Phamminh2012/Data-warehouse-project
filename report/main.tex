@@ -1,0 +1,110 @@
+\documentclass[11pt,a4paper]{article}
+% Adapted from the supplied HCMUT report template.
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[english]{babel}
+\usepackage[a4paper,margin=2.35cm,headheight=37pt]{geometry}
+\usepackage{lmodern}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{booktabs,tabularx,longtable,array}
+\usepackage{colortbl}
+\usepackage{amsmath,amssymb}
+\usepackage{enumitem}
+\usepackage{fancyhdr,lastpage}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{hyperref}
+\usepackage{listings}
+\usepackage{microtype}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds}
+\hypersetup{colorlinks=true,linkcolor=blue!45!black,urlcolor=blue!55!black,citecolor=blue!45!black}
+\definecolor{ink}{HTML}{12304A}
+\definecolor{accent}{HTML}{175C93}
+\definecolor{pale}{HTML}{EEF4F8}
+\setlength{\parindent}{1.2em}
+\setlength{\parskip}{0.24em}
+\setcounter{tocdepth}{2}
+\setlist[itemize]{leftmargin=1.5em,itemsep=0.15em,topsep=0.3em}
+\setlist[enumerate]{leftmargin=1.7em,itemsep=0.15em,topsep=0.3em}
+\renewcommand{\arraystretch}{1.19}
+\captionsetup{font=small,labelfont=bf}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\includegraphics[height=0.43cm]{hcmut.png}\hspace{0.2cm}\footnotesize\textbf{University of Technology -- Faculty of Computer Science and Engineering}}
+\fancyfoot[L]{\footnotesize Academic year 2026--2027}
+\fancyfoot[R]{\footnotesize Page \thepage/\pageref{LastPage}}
+\renewcommand{\headrulewidth}{0.3pt}
+\newcommand{\todo}[1]{\textcolor{accent}{\textbf{[TO FILL:} #1\textbf{]}}}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\lstdefinestyle{command}{basicstyle=\ttfamily\footnotesize,frame=single,backgroundcolor=\color{gray!5},breaklines=true,columns=fullflexible,keepspaces=true,showstringspaces=false}
+\lstset{style=command}
+\graphicspath{{figures/}}
+% Section entries in the table of contents with an adjustable number width,
+% so "Appendix 1" fits (article.cls definition with \secnumw instead of 1.5em).
+\newlength\secnumw
+\setlength\secnumw{1.5em}
+\makeatletter
+\renewcommand*\l@section[2]{%
+  \ifnum \c@tocdepth >\z@
+    \addpenalty\@secpenalty
+    \addvspace{1.0em \@plus\p@}%
+    \setlength\@tempdima{\secnumw}%
+    \begingroup
+      \parindent \z@ \rightskip \@pnumwidth
+      \parfillskip -\@pnumwidth
+      \leavevmode \bfseries
+      \advance\leftskip\@tempdima
+      \hskip -\leftskip
+      #1\nobreak\hfil
+      \nobreak\hb@xt@\@pnumwidth{\hss #2}%
+      \kern-\p@\kern\p@
+      \par
+    \endgroup
+  \fi}
+\makeatother
+\begin{document}
+\begin{titlepage}
+\centering
+{\large VIETNAM NATIONAL UNIVERSITY -- HO CHI MINH CITY\par}
+\vspace{0.22cm}
+{\Large\bfseries HO CHI MINH CITY UNIVERSITY OF TECHNOLOGY\par}
+{\large Faculty of Computer Science and Engineering\par}
+\vspace{1.15cm}
+\includegraphics[width=3.5cm]{hcmut.png}\par
+\vspace{0.9cm}
+\begin{tabular}{rl}
+\textbf{Course:} & Data Warehouses and Decision Support Systems (CO4031)\\
+\textbf{Class:} & CC01\\
+\textbf{Instructor:} & Assoc. Prof. Dr. V\~o Th\d{i} Ng\d{o}c Ch\^au\\
+\textbf{Group:} & 13\\
+\textbf{Students and IDs:} & Pham Quang Minh - 2352761\\
+ & Ten - ID\\
+\end{tabular}
+
+
+\vfill
+{Ho Chi Minh City, December 2026\par}
+\end{titlepage}
+
+\pagenumbering{roman}
+\tableofcontents
+\listoffigures
+\listoftables
+\clearpage
+\pagenumbering{arabic}
+\input{sections/01_introduction}
+\input{sections/02_problem}
+\input{sections/03_solution}
+\input{sections/04_development}
+\input{sections/05_evaluation}
+\input{sections/06_conclusion}
+\input{sections/07_references}
+\appendix
+\renewcommand{\thesection}{Appendix \arabic{section}}
+\renewcommand{\thesubsection}{\arabic{section}.\arabic{subsection}}
+\addtocontents{toc}{\protect\setlength{\protect\secnumw}{6.4em}}
+\input{sections/08_teamwork}
+\input{sections/09_appendix}
+\end{document}

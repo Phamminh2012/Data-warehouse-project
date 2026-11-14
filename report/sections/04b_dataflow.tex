@@ -1,0 +1,245 @@
+\subsection{How data moves from Bronze to Silver to Gold}
+\label{sec:dataflow}
+This subsection follows one load through the layers, in the order the code runs it, using the price pipeline as the main example. Table~\ref{tab:layers} summarises what changes at each layer and Table~\ref{tab:rowtrace} follows the row counts.
+
+\begin{table}[H]
+\centering
+\caption{What each layer holds and how it is written}
+\label{tab:layers}
+\small
+\begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}p{2.3cm}>{\raggedright\arraybackslash}p{3.7cm}X@{}}
+\toprule
+\textbf{Layer} & \textbf{Format} & \textbf{Written by} & \textbf{Write rule}\\
+\midrule
+Bronze & JSON files, one per ticker or series & \code{pipeline/extract.py} (\code{requests}) & Append-only by load date; the response is stored unchanged; a completion marker is written last.\\
+Silver & Iceberg tables with typed columns & \code{pipeline/silver.py} (pandas, PyArrow, PyIceberg) & Rebuilt in full from the newest complete Bronze load; each rebuild is a new snapshot.\\
+Gold & Iceberg star schema & \code{sql/gold/*.sql} (Trino) & \code{CREATE OR REPLACE TABLE ... AS SELECT}, files run in name order (dimensions, then facts).\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Row counts through the layers (load of 10 November 2026)}
+\label{tab:rowtrace}
+\small
+\begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}p{3.4cm}>{\raggedright\arraybackslash}p{3.6cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Source} & \textbf{Bronze} & \textbf{Silver} & \textbf{Gold}\\
+\midrule
+Prices & 22 JSON files per load & \code{prices_weekly}: 13,618 rows (22 tickers) & \code{fact_stock_weekly}: 12,380 rows (20 companies; QQQ and SPY become columns)\\
+SEC & 20 company-facts and 20 submissions files per load & \code{sec_facts}: 24,141 rows; \code{sec_quarterly}: 6,974 rows (one per metric and quarter) & \code{fact_financials}: 1,066 rows (one per company and quarter, seven metrics as columns)\\
+FRED & 10 JSON files per load & \code{fred_observations}: 1,546 rows & \code{fact_macro}: 1,546 rows\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsubsection*{Step 0: Airflow starts the tasks in a fixed order}
+For each source, Airflow runs four tasks one after the other:
+\begin{enumerate}
+\item \code{extract_to_bronze}: download the raw data (Step 1);
+\item \code{snapshot_silver}: record the current snapshot of the Silver tables, to roll back to if needed;
+\item \code{bronze_to_silver}: clean the data with pandas and overwrite the Silver tables (Steps 2 and 3);
+\item \code{data_quality}: check the new Silver tables (Step 4).
+\end{enumerate}
+Data therefore appears in Silver only after the extract has finished, and Gold is rebuilt only after the Silver checks have passed.
+
+\subsubsection*{Step 1: API to Bronze}
+The extract calls the API with \code{requests} and writes the JSON response to object storage without changing it (Listing~\ref{lst:extract}). Three details matter for the later steps:
+\begin{itemize}
+\item The file path contains the load date, for example
+\begin{center}\small\code{bronze/alpha_vantage/weekly_adjusted/load_date=2026-11-07/NVDA.json}\end{center}
+Airflow passes the run's logical date, so a retry writes to the same path instead of creating a second copy.
+\item A ticker whose file already exists is skipped, which protects the daily API quota.
+\item \code{mark_complete} writes \code{bronze/alpha_vantage/_complete/2026-11-07.json} only after every ticker succeeded. Silver ignores any load without this marker.
+\end{itemize}
+
+\begin{lstlisting}[language=Python,caption={API to Bronze for prices (\texttt{pipeline/extract.py}, shortened)},label={lst:extract}]
+def alpha_vantage(load_date=None):
+    load_date = load_date or _today()            # Airflow passes the run's logical date
+    tickers = seed("company_classification").ticker.tolist() + BENCHMARKS   # 20 + QQQ, SPY
+    called = False
+    for t in tickers:
+        path = f"bronze/alpha_vantage/weekly_adjusted/load_date={load_date}/{t}.json"
+        if exists(path):                         # already downloaded for this date: no API call
+            continue
+        if called:
+            time.sleep(13)                       # free plan: 5 calls per minute
+        r = _get("https://www.alphavantage.co/query", params={...})
+        called = True
+        data = r.json()
+        if "Weekly Adjusted Time Series" not in data:   # quota message or invalid key
+            raise NonRetryable(f"Alpha Vantage refused {t}: {data}")
+        put_json(path, data)                     # the response is stored unchanged
+    mark_complete("alpha_vantage", load_date)    # written last: the load is now visible to Silver
+\end{lstlisting}
+
+\subsubsection*{Step 2: choosing which Bronze files to read}
+Bronze keeps every load, so the same ticker has one file per load date. \code{bronze_files} lists the files, keeps only those whose load date has a completion marker, and sorts them oldest first. \code{latest_bronze} then builds a dictionary keyed by ticker; because later files overwrite earlier ones in the dictionary, each ticker ends up with the path of its \emph{newest complete} load (Listing~\ref{lst:latest}). This is the deduplication across loads. Every Alpha Vantage response contains the full price history, so reading only the newest file loses nothing.
+
+\begin{lstlisting}[language=Python,caption={Selecting the newest complete load per key (\texttt{pipeline/lake.py})},label={lst:latest}]
+def bronze_files(prefix):
+    """All (load_date, key, path) under bronze/<prefix> from complete loads only, oldest first."""
+    done = {Path(p).stem for p in _files(f"bronze/{prefix.split('/')[0]}/_complete")}
+    out = []
+    for path in _files(f"bronze/{prefix}"):
+        load_date = path.split("load_date=")[1].split("/")[0]
+        if load_date in done:                    # skip loads that never finished
+            out.append((load_date, Path(path).stem, path))
+    return sorted(out)
+
+def latest_bronze(prefix):
+    """key -> path of the newest complete load of that key."""
+    return {key: path for _, key, path in bronze_files(prefix)}
+\end{lstlisting}
+
+\subsubsection*{Step 3: Bronze to Silver with pandas}
+\code{silver.prices} turns the nested JSON into a flat, typed table (Listing~\ref{lst:prices}):
+\begin{enumerate}
+\item \textbf{Flatten.} The JSON maps each date to a dictionary of strings, such as \code{"5. adjusted close": "141.98"}. The loop produces one tuple per ticker and week.
+\item \textbf{Cast types.} Dates become \code{date} objects, prices become \code{float}, volume becomes \code{int}. A value that cannot be converted raises an error, so the task fails and Silver keeps its previous snapshot.
+\item \textbf{Build the DataFrame} with \code{pd.DataFrame(rows, columns=[...])}, which also fixes the column names.
+\item \textbf{Filter} rows before 1 January 2015 with a boolean mask.
+\item \textbf{Deduplicate} with \code{drop_duplicates(["ticker", "week_date"], keep="last")}, which enforces the key of the table: one row per ticker and week. With one file per ticker this normally removes nothing; it is a guard, and the quality check \code{duplicate_ticker_weeks} verifies the same key after the write.
+\item \textbf{Write.} \code{write_silver} converts the DataFrame to an Arrow table, creates the Iceberg table if needed, adds any new column to the schema, and overwrites the table. The overwrite is one atomic commit that creates a new snapshot; until it commits, readers still see the old data.
+\end{enumerate}
+
+\begin{lstlisting}[language=Python,caption={Bronze to Silver for prices (\texttt{pipeline/silver.py} and \texttt{pipeline/lake.py})},label={lst:prices}]
+START = date(2015, 1, 1)     # 2016+ analysis, 2015 is the warm-up year for 52-week windows
+
+def prices():
+    rows = []
+    for ticker, path in latest_bronze("alpha_vantage/weekly_adjusted").items():
+        for d, v in get_json(path)["Weekly Adjusted Time Series"].items():
+            rows.append((ticker, date.fromisoformat(d), float(v["1. open"]), float(v["2. high"]),
+                         float(v["3. low"]), float(v["4. close"]), float(v["5. adjusted close"]),
+                         int(v["6. volume"]), float(v["7. dividend amount"])))
+    df = pd.DataFrame(rows, columns=["ticker", "week_date", "open", "high", "low", "close",
+                                     "adj_close", "volume", "dividend"])
+    df = df[df.week_date >= START].drop_duplicates(["ticker", "week_date"], keep="last")
+    write_silver("prices_weekly", df)
+
+def write_silver(name, df):
+    data = pa.Table.from_pandas(df, preserve_index=False)      # pandas -> Arrow
+    cat = catalog()                                            # Iceberg catalog in PostgreSQL
+    cat.create_namespace_if_not_exists("silver")
+    table = cat.create_table_if_not_exists(f"silver.{name}", schema=data.schema)
+    with table.update_schema() as update:
+        update.union_by_name(data.schema)                      # new columns are added
+    table.overwrite(data)                                      # atomic commit = new snapshot
+\end{lstlisting}
+
+\paragraph{Macro data.} \code{silver.fred} applies the same pattern with three extra cleaning steps (Listing~\ref{lst:fred}): FRED marks a missing value with \code{"."}, so those observations are dropped; dates are parsed with \code{pd.to_datetime}; and the three daily series (10-year yield, yield spread, VIX) are reduced to one value per month, the last one, with \code{sort_values} followed by \code{groupby(...).last()}, so that all series have a monthly or quarterly grain.
+
+\begin{lstlisting}[language=Python,caption={Bronze to Silver for FRED: missing values and daily series (\texttt{pipeline/silver.py})},label={lst:fred}]
+rows = [(sid, o["date"], float(o["value"]))
+        for sid, path in latest_bronze("fred/observations").items()
+        for o in get_json(path)["observations"] if o["value"] != "."]      # "." = missing
+df = pd.DataFrame(rows, columns=["series_id", "obs_date", "value"])
+df["obs_date"] = pd.to_datetime(df.obs_date)
+df["month"] = df.obs_date.dt.to_period("M").dt.to_timestamp()      # first day of the month
+is_daily = df.series_id.map(meta.frequency).eq("D")                # frequency from the seed
+daily = (df[is_daily].sort_values("obs_date")
+         .groupby(["series_id", "month"], as_index=False).last())  # last value of each month
+daily["obs_date"] = daily.month
+df = pd.concat([df[~is_daily], daily])[["series_id", "obs_date", "value"]]
+\end{lstlisting}
+
+\paragraph{SEC data: restatements and tag choice.} SEC data needs the most cleaning. First, raw facts are filtered while they are read: only tags listed in the seed \code{xbrl_tag_map.csv}, only values in USD, only forms 10-K, 10-Q and their amendments. All filing versions are kept in \code{sec_facts}, so restatements stay visible. \code{derive_quarters} then reduces them to one value per company, metric and period (Listing~\ref{lst:sec}):
+\begin{itemize}
+\item \textbf{One tag per series.} Companies report the same concept under different XBRL tags. \code{groupby(...).transform("nunique")} counts how many periods each tag covers for a company; the tag with the best coverage wins and the seed priority breaks ties, so a series does not switch between, say, total debt and non-current debt.
+\item \textbf{One value per period.} The same period is often reported again in later filings. After \code{sort_values("filed")}, a named aggregation keeps the \emph{latest} value (\code{"last"}), the \emph{earliest} filing date (\code{"min"}) and the number of different values. Table~\ref{tab:restate} shows the effect.
+\item \textbf{Single quarters.} Periods of 80--100 days are quarters and periods of 350--380 days are fiscal years (\code{Series.between}). Where a company reports only year-to-date values, a quarter is the difference of two year-to-date values; the fourth quarter, which has no 10-Q, is the fiscal year minus the first nine months.
+\end{itemize}
+
+\begin{lstlisting}[language=Python,caption={Tag choice and restatement handling in \texttt{derive\_quarters} (\texttt{pipeline/silver.py})},label={lst:sec}]
+keys = ["cik", "metric", "start", "end"]         # one reporting period of one metric
+coverage = facts.groupby(["cik", "metric", "tag"]).end.transform("nunique")
+# lowest rank wins: the best-covered tag first, the seed priority breaks ties
+facts = facts.assign(rank=facts.priority - 1000 * coverage)
+f = facts[facts["rank"] == facts.groupby(keys, dropna=False)["rank"].transform("min")]
+f = f.sort_values("filed")
+v = f.groupby(keys, dropna=False).agg(
+        value=("val", "last"),            # latest filed value wins (restatements)
+        first_filed=("filed", "min"),     # the date the period first became public
+        last_filed=("filed", "max"),
+        n_values=("val", "nunique")).reset_index()
+v["is_restated"] = v.n_values > 1
+\end{lstlisting}
+
+\begin{table}[H]
+\centering
+\caption{Restatement handling on an illustrative quarter (April to June 2023, revenue in USD million): two filings become one Silver row}
+\label{tab:restate}
+\small
+\begin{tabular}{@{}lllrlll@{}}
+\toprule
+\textbf{Table} & \textbf{Form} & \textbf{Filed} & \textbf{Value} & \textbf{first\_filed} & \textbf{last\_filed} & \textbf{is\_restated}\\
+\midrule
+\texttt{sec\_facts} & 10-Q & 2023-08-03 & 1,000 & -- & -- & --\\
+\texttt{sec\_facts} & 10-Q of the next year & 2024-08-01 & 980 & -- & -- & --\\
+\midrule
+\texttt{sec\_quarterly} & & & 980 & 2023-08-03 & 2024-08-01 & true\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Keeping the earliest filing date is what makes the later joins point-in-time correct: Gold makes a quarter visible from the date its figures were first published, while showing the latest value. Company attributes are handled differently: \code{sec_company} keeps one row per load, so that Gold can detect changes over time, and former names are reduced with \code{drop_duplicates()}. Table~\ref{tab:pandas} lists the pandas functions used in this layer.
+
+\begin{table}[H]
+\centering
+\caption{pandas and PyArrow functions used between Bronze and Silver}
+\label{tab:pandas}
+\footnotesize
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{6.6cm}X@{}}
+\toprule
+\textbf{Function} & \textbf{Purpose in the pipeline}\\
+\midrule
+\code{pd.DataFrame(rows, columns=...)} & Builds a table from the flattened JSON and names the columns.\\
+\code{df[mask]} & Filters rows: dates from 2015, non-missing values, accepted SEC forms.\\
+\code{drop_duplicates(subset, keep="last")} & Enforces the key (ticker, week); removes repeated former names.\\
+\code{pd.to_datetime}, \code{dt.to_period("M")} & Parses dates and assigns each observation to its month.\\
+\code{Series.map} & Looks up each series' frequency from the seed file.\\
+\code{sort_values} + \code{groupby().last()} & Last value of each month for daily series.\\
+\code{groupby().transform("nunique")} & Tag coverage per company; best-ranked tag per period.\\
+\code{groupby().agg(value=("val", "last"))} & One row per period: latest value, first and last filing date.\\
+\code{Series.between(80, 100)} & Classifies a period as a quarter or a fiscal year by its length.\\
+\code{pd.concat} & Puts monthly and reduced daily series back together.\\
+\code{pa.Table.from_pandas} & Converts the DataFrame to Arrow for the Iceberg write.\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsubsection*{Step 4: Silver is checked before anything else can use it}
+The \code{data_quality} task runs the checks of the source (\ref{app:dq}). If an \emph{error}-level check fails, the Silver tables are rolled back to the snapshot taken in \code{snapshot_silver} and the task fails; the asset that triggers Gold is not emitted. If all checks pass, the asset \code{prices_validated} is emitted and Airflow starts the Gold DAG.
+
+\subsubsection*{Step 5: Silver to Gold with Trino SQL}
+The Gold DAG first checks that the latest quality run of all three sources passed, snapshots the Gold tables, and runs the SQL files in name order: \code{01_dim_date}, \code{02_dim_company}, \code{03_dim_indicator}, then the four fact tables, because facts need the dimension keys. Each file is one \code{CREATE OR REPLACE TABLE ... AS SELECT}, so a table is replaced in a single commit. Three kinds of transformation happen here:
+\begin{itemize}
+\item \textbf{Indicators with window functions.} \code{fact_stock_weekly} computes the weekly return with \code{lag}, and rolling volatility and moving averages with \code{ROWS n PRECEDING} windows, only when the window is complete.
+\item \textbf{Long to wide.} \code{sec_quarterly} has one row per metric; \code{fact_financials} pivots it to one row per company and quarter with \code{max(value) FILTER (WHERE metric = ...)} and adds trailing-twelve-month sums and ratios (Listing~\ref{lst:gold}).
+\item \textbf{Point-in-time joins.} \code{fact_company_monthly} takes, for every month end, the latest quarter whose first filing date is not after that month end (Listing~\ref{lst:gold}).
+\end{itemize}
+
+\begin{lstlisting}[language=SQL,caption={Silver to Gold: pivot and point-in-time join (\texttt{sql/gold/05} and \texttt{07}, shortened)},label={lst:gold}]
+-- 05_fact_financials.sql: one row per metric  ->  one row per company and quarter
+SELECT cik, fiscal_year, fiscal_quarter, period_start, period_end,
+       max(value) FILTER (WHERE metric = 'revenue')    AS revenue,
+       max(value) FILTER (WHERE metric = 'net_income') AS net_income,
+       ...
+       max(first_filed) AS first_filed,                 -- public when the last metric was filed
+       bool_or(is_restated) AS is_restated
+FROM iceberg.silver.sec_quarterly
+GROUP BY cik, fiscal_year, fiscal_quarter, period_start, period_end
+
+-- 07_fact_company_monthly.sql: latest quarter already filed at each month end
+SELECT m.month_key, c.cik, f.revenue_ttm, f.net_margin_ttm, ...,
+       row_number() OVER (PARTITION BY m.month_key, c.cik
+                          ORDER BY f.period_end_date_key DESC) AS rn      -- keep rn = 1
+FROM months m
+JOIN iceberg.gold.fact_financials f ON f.first_filed_date_key <= m.month_key
+JOIN iceberg.gold.dim_company c ON c.company_key = f.company_key
+\end{lstlisting}
+
+\subsubsection*{Step 6: Gold is checked, then the application reads it}
+The Gold checks run last (for example \code{lookahead_violations} and \code{duplicate_company_keys}); a failure rolls Gold back to its previous snapshot. The Streamlit application queries only Gold through Trino, so it always shows the last version that passed its checks.

@@ -1,0 +1,112 @@
+\section{Evaluation}
+\label{sec:eval}
+The solution is evaluated on three questions: is the data correct, does the decision support add value, and does the application meet the goals of Section~\ref{sec:problem}? All numbers below were measured on the real data loaded on 10 November 2026 (prices up to 6 November 2026).
+
+\subsection{Data correctness}
+\paragraph{Quality checks.} The latest run of all 18 checks passed (Figure~\ref{fig:dq}): 22 tickers with no missing or non-positive prices and no duplicate weeks; 20 companies with at least 32 quarters of revenue since 2016; 5.5\% of quarters restated (below the 15\% warning threshold); 10 macro series, none stale; in Gold, exactly one current version per company, no duplicate keys, 20 companies in the latest month and \textbf{zero lookahead violations}.
+
+\paragraph{Comparison with annual reports.} Revenue derived from the SEC filings was compared with the companies' 10-K annual reports (Table~\ref{tab:spot}). All values match exactly, including NVIDIA's fiscal 2025, whose fourth quarter is derived as the fiscal year minus the first nine months.
+
+\begin{table}[H]
+\centering
+\caption{Annual revenue in the warehouse versus the 10-K reports}
+\label{tab:spot}
+\begin{tabular}{@{}llrr@{}}
+\toprule
+\textbf{Company} & \textbf{Fiscal year} & \textbf{Warehouse (USD bn)} & \textbf{10-K (USD bn)}\\
+\midrule
+Apple & 2023 & 383.285 & 383.285\\
+Apple & 2024 & 391.035 & 391.035\\
+Microsoft & 2024 & 245.122 & 245.122\\
+NVIDIA & 2024 & 60.922 & 60.922\\
+NVIDIA & 2025 & 130.497 & 130.497\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Coverage.} All 20 companies have 41--43 quarters since 2016. Zero debt is genuine where it appears (Arista Networks has no debt; F5 repaid its debt in 2023). The SCD Type 2 company dimension contains 36 versions, including Meta's earlier name ``Facebook Inc''.
+
+\subsection{Decision support: backtest}
+The backtest applies the default weights (growth 30, profitability 25, health 15, risk 10, momentum 20), five holdings per quarter and at most two per sub-industry, to every quarter end from March 2018 to June 2026: 34 decisions, each held for three months (8.5 years in total).
+
+\begin{table}[H]
+\centering
+\caption{Backtest results, March 2018 -- September 2026 (34 quarterly decisions)}
+\label{tab:backtest}
+\small
+\begin{tabularx}{\linewidth}{@{}lXrrrr@{}}
+\toprule
+\textbf{Portfolio} & \raggedleft\arraybackslash\textbf{\$10,000 becomes} & \textbf{Ann.\ return} & \textbf{Ann.\ volatility} & \textbf{Max drawdown} & \textbf{Beats QQQ}\\
+\midrule
+Strategy (top 5) & \raggedleft\arraybackslash\textbf{\$104,861} & \textbf{31.9\%} & 35.4\% & $-28.6\%$ & 58.8\%\\
+Equal-weight (all 20) & \raggedleft\arraybackslash\$65,217 & 24.7\% & 26.6\% & $-31.8\%$ & 55.9\%\\
+QQQ & \raggedleft\arraybackslash\$50,584 & 21.0\% & 25.6\% & $-28.8\%$ & --\\
+SPY & \raggedleft\arraybackslash\$33,728 & 15.4\% & 20.2\% & $-22.6\%$ & 44.1\%\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+With these weights the strategy returned \textbf{10.8 percentage points per year more than QQQ}, with a similar maximum drawdown but higher volatility (Table~\ref{tab:backtest}, Figure~\ref{fig:backtest}). Drawdown is measured at quarter ends only, so the true intra-quarter drawdown is larger.
+
+\subsection{Is it the scoring, or the universe?}
+Part of this advantage comes from the universe itself: the 20 companies were chosen in 2026, knowing that they are still large and successful (survivorship bias). The return is therefore split into two parts (Figure~\ref{fig:robust}):
+\begin{itemize}
+\item \textbf{Universe effect:} the equal-weight universe beat QQQ by $+3.7$ points per year, and 75\% of the 500 random portfolios beat QQQ.
+\item \textbf{Scoring effect:} the strategy beat the equal-weight universe by $+7.2$ points per year, and only \textbf{3.4\%} of random portfolios did as well as the strategy (median random portfolio: 23.9\% per year).
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\linewidth]{app_backtest_robust.jpg}
+\caption{Annual return of 500 random portfolios under the same rule, with the strategy, QQQ and the equal-weight universe.}
+\label{fig:robust}
+\end{figure}
+
+\paragraph{Dependence on one company.} NVIDIA was the largest winner of the period. Excluding it from the universe (Table~\ref{tab:exnvda}) lowers the strategy's return to 27.8\% per year, still 6.8 points above QQQ and 5.2 points above the equal-weight universe; but now 15.4\% of random portfolios do as well as the strategy. Without NVIDIA the scoring still helps on average, but over 34 quarters it cannot be clearly distinguished from luck.
+
+\begin{table}[H]
+\centering
+\caption{Robustness: full universe versus universe without NVIDIA}
+\label{tab:exnvda}
+\begin{tabular}{@{}lrr@{}}
+\toprule
+& \textbf{All 20 companies} & \textbf{Without NVIDIA}\\
+\midrule
+Strategy annual return & 31.9\% & 27.8\%\\
+Universe minus QQQ (per year) & $+3.7$ pts & $+1.6$ pts\\
+Scoring minus universe (per year) & $+7.2$ pts & $+5.2$ pts\\
+Random portfolios beating QQQ & 75\% & 62\%\\
+Random portfolios beating the strategy & 3.4\% & 15.4\%\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Goals versus results}
+\begin{table}[H]
+\centering
+\caption{Expected goals and how far they are met}
+\label{tab:goals}
+\begin{tabularx}{\linewidth}{@{}lXl@{}}
+\toprule
+\textbf{Goal} & \textbf{Evidence} & \textbf{Status}\\
+\midrule
+1. Return vs QQQ/SPY & +10.8 points per year over QQQ in the backtest; better than 96.6\% of random portfolios; weaker without NVIDIA. & Met historically\\
+2. Shortlist in under 1 hour & The shortlist, explanation and backtest update within seconds after a weight change. Not timed with real portfolio managers. & Met (not user-tested)\\
+3. Consistent, explainable scoring & One formula for every company; per-pillar contribution chart; sensitivity chart. & Met\\
+4. Point-in-time correctness & Filing-date and publication-date joins; \code{lookahead_violations} = 0; entry at the first weekly close after the decision date. & Met\\
+5. Macro awareness & Macro backdrop on the Shortlist page; macro values stored per month. Not part of the score. & Partly met\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Interactivity for the decision makers.} Every decision variable of Table~\ref{tab:variables} is a control in the application (sliders, selectors, multi-selects), and every result variable is recalculated immediately when it changes. This supports the what-if, sensitivity and goal-seeking style of analysis described in the course~\cite{turban}: for example, the PM can raise the weight of financial health and see at once which picks change, why, and how the new rule would have performed.
+
+\subsection{Limitations}
+\begin{itemize}
+\item \textbf{Survivorship bias.} The universe is fixed with today's knowledge; companies that left the S\&P 500 are missing. The random-portfolio baseline measures this effect but does not remove it.
+\item \textbf{Small sample.} 34 quarters is a short history for judging a strategy, as the result without NVIDIA shows.
+\item \textbf{Simplifications.} No trading costs or taxes; equal weights only; drawdown measured at quarter ends; weekly prices only.
+\item \textbf{No prediction.} The score ranks companies on past and present data; it does not forecast returns. Macro data is shown but not used in the score.
+\item \textbf{No group support.} The Investment Committee uses the explanations, but the system has no shared sessions, comments or approvals.
+\item \textbf{Free data plans.} The Alpha Vantage free plan (25 calls per day) limits the universe size and how often prices can be refreshed.
+\end{itemize}

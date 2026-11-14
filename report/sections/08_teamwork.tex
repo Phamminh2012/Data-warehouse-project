@@ -1,0 +1,101 @@
+\clearpage
+\section{Teamwork report}
+\label{app:team}
+
+\subsection{Team members and contribution}
+The group has four members, referred to as CS1--CS4. Each member owns one layer of the solution from design to test, writes the report sections about it, and presents and demonstrates it (Tables~\ref{tab:members}, \ref{tab:wp} and~\ref{tab:deliver}).
+\begin{table}[H]
+\centering
+\caption{Team members and contribution}
+\label{tab:members}
+\begin{tabularx}{\linewidth}{@{}lp{2.7cm}p{1.9cm}Xr@{}}
+\toprule
+\textbf{Member} & \textbf{Full name} & \textbf{Student ID} & \textbf{Role and work packages} & \textbf{Contribution}\\
+\midrule
+CS1 & \todo{name} & \todo{ID} & Team leader and business analyst: business problem, DSS analysis, evaluation against the goals, report and slides integration (WP1, WP9, WP10) & 25\%\\
+CS2 & \todo{name} & \todo{ID} & Data engineer, ingestion: infrastructure, extraction to Bronze, Silver (WP2, WP3, WP4) & 25\%\\
+CS3 & \todo{name} & \todo{ID} & Data warehouse engineer: Gold dimensional model, orchestration, data quality and lineage (WP5, WP6) & 25\%\\
+CS4 & \todo{name} & \todo{ID} & Application developer: Streamlit application, scoring model, backtest (WP7) & 25\%\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Working environment}
+\begin{itemize}
+\item \textbf{Code and history:} one Git repository; every change is recorded in Git and in the activity log \code{CODE_TRACKING.md} (what was done, what was verified, what is still open).
+\item \textbf{Same environment for everyone:} the whole system runs with Docker Compose, so every member runs the same versions of every component on their own machine.
+\item \textbf{Shared documentation:} \code{README.md} (how to run), \code{docs/data_catalog.md} (every table with owner, grain and columns) and \code{docs/dss_analysis.md} (the problem in course terms).
+\item \textbf{Communication:} \todo{channel, e.g. Messenger/Zalo group} and a weekly meeting \todo{day and time}.
+\end{itemize}
+
+\subsection{Group objectives and agreement}
+\begin{itemize}
+\item \textbf{Objective:} an application that runs properly, fits the defined business problem and is interactive for the decision makers; all deliverables submitted before 20 December 2026, 23:00.
+\item \textbf{Agreement:} \todo{rules agreed by the group, e.g. deadlines for each task, review of each other's work before merging, how decisions are taken, what happens when a task is late}.
+\end{itemize}
+
+\subsection{Work packages}
+\begin{table}[H]
+\centering
+\caption{Work packages and responsible members}
+\label{tab:wp}
+\begin{tabularx}{\linewidth}{@{}lXl@{}}
+\toprule
+\textbf{WP} & \textbf{Content} & \textbf{Responsible}\\
+\midrule
+WP1 & Business problem definition: context, decision makers, goals, decision variables; analysis with the course framework (semistructured problem, DSS classification) & CS1\\
+WP2 & Infrastructure: Docker Compose, PostgreSQL, RustFS, Trino, Airflow image & CS2\\
+WP3 & Extraction and Bronze: Alpha Vantage, SEC EDGAR, FRED; rate limits, idempotent loads, completion markers & CS2\\
+WP4 & Silver: parsing, SEC quarter derivation, XBRL tag mapping, restatements; revenue checked against annual reports & CS2\\
+WP5 & Gold: Kimball four-step design, SCD Type 2 company dimension, point-in-time joins, pillar scores & CS3\\
+WP6 & Orchestration and trust: Airflow DAGs, data quality checks, rollback, cross-source gate, alerts, lineage in Marquez, backups & CS3\\
+WP7 & Streamlit application: six pages, composite score with weight sliders, sensitivity analysis, backtest, random-portfolio baseline & CS4\\
+WP8 & Unit tests: each member tests their own modules (extraction and Silver: CS2; data quality and Gold: CS3; backtest: CS4) & CS2, CS3, CS4\\
+WP9 & Evaluation: backtest analysis, robustness without NVIDIA, goals versus results, limitations & CS1, CS4\\
+WP10 & Deliverables: report and slides integration and formatting, video editing; every member writes and presents their own part & CS1 (lead), all\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Responsibilities for the deliverables}
+Every member contributes equally to the report, the presentation and the demonstration video (Table~\ref{tab:deliver}). The demonstration follows the data from the sources to the decision and takes about 28 minutes.
+\begin{table}[H]
+\centering
+\caption{Report sections, presentation parts and demonstration parts per member}
+\label{tab:deliver}
+\small
+\begin{tabularx}{\linewidth}{@{}lp{3.3cm}p{3.9cm}X@{}}
+\toprule
+\textbf{Member} & \textbf{Report sections} & \textbf{Presentation part} & \textbf{Demonstration video}\\
+\midrule
+CS1 & 1; 2; 3.1; 3.7; 5.4--5.5; 6; Appendix~1 & Introduction; business problem definition; conclusion & 0--4 min: problem, decision makers, Market overview page. 26--28 min: results against the goals, limitations\\
+CS2 & 3.2--3.4; 4.1--4.4; Appendix~3 & Proposed solution: architecture, technology choices, data sources, Bronze and Silver & 4--10 min: starting the stack, Airflow source DAGs, raw files in RustFS, Silver tables, rate-limit handling\\
+CS3 & 3.5; 4.5--4.6; 5.1; Appendices~2 and~4 & Proposed solution: dimensional model; development: reliability, data quality, lineage; data correctness & 10--17 min: Gold star schema in Trino, SCD Type 2 example, Data quality page, time travel, lineage graph in Marquez\\
+CS4 & 3.6; 4.7--4.8; 5.2--5.3 & Decision models; the application; backtest results & 17--26 min: Screener, Compare, Shortlist (changing weights, sensitivity), Backtest (excluding NVIDIA, random portfolios)\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Timeline}
+\begin{table}[H]
+\centering
+\caption{Project timeline (from the activity log and Git history)}
+\label{tab:timeline}
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+\textbf{Date} & \textbf{Milestone}\\
+\midrule
+8 Oct 2026 & Business problem and design decisions; first full build of the stack, pipeline, Gold SQL and application, tested end to end on synthetic data.\\
+9 Oct 2026 & Airflow DAGs and Marquez lineage working; data catalog written; first run on real data; SEC fixes (current fiscal year, debt tags); revenue checked against 10-K reports.\\
+11 Oct 2026 & Repository created; report outline reviewed against the project requirements.\\
+19 Oct 2026 & Failure alerts (Telegram).\\
+8 Nov 2026 & Backtest entry timing fixed; pipeline hardened (rollback, cross-source gate, safe error messages, backups); tests extended; robustness analysis added to the Backtest page.\\
+10 Nov 2026 & Data quality results published to the lineage graph.\\
+\todo{date} & In-class presentation.\\
+20 Dec 2026 & Final submission: report, presentation file, presentation video, demonstration video.\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Meetings and issues}
+\todo{Summarise the main meetings (date, attendees, decisions) and any teamwork issues and how they were resolved.}

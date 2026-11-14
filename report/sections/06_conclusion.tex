@@ -1,0 +1,16 @@
+\section{Conclusion}
+\label{sec:conclusion}
+
+\subsection{Summary}
+This project defined a recurring, semistructured investment decision (which of 20 S\&P 500 technology companies to hold each quarter) and built a decision support system for it. The lakehouse integrates prices, SEC filings and macro data into a Kimball fact constellation whose joins use only information public at each decision date. The pipeline is idempotent, checks its data after every load, rolls back data that fails its checks, keeps a full version history, and records lineage and quality results. On top of it, an interactive application lets the Portfolio Manager express an investment view as score weights and immediately see the ranking, the reasons behind it, how stable it is, and how the same rule would have performed in the past.
+
+On 34 historical quarters, the default rule returned 31.9\% per year against 21.0\% for QQQ. About a third of that advantage comes from the chosen universe and two thirds from the scoring; the scoring beat 96.6\% of random portfolios, although the evidence is weaker when NVIDIA is excluded. The system therefore supports the decision without replacing it: it makes the analysis fast, consistent and explainable, while the final choice stays with the Portfolio Manager and the Investment Committee.
+
+\subsection{Future work}
+\begin{itemize}
+\item Use a point-in-time S\&P 500 membership list to remove survivorship bias, and enlarge the universe with a paid price source.
+\item Add trading costs, position sizing (for example risk-based weights) and weekly drawdown to the backtest.
+\item Add a predictive model trained on the forward returns already stored in \code{fact_company_monthly}, evaluated with the same backtest.
+\item Use macro conditions in the score, for example different weights in high- and low-rate regimes.
+\item Add group support for the Investment Committee: saved weight scenarios, comments and an approval record.
+\end{itemize}

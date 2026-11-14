@@ -1,0 +1,27 @@
+\section{Introduction}
+\label{sec:intro}
+
+\subsection{Motivation}
+Every quarter, after listed companies publish their earnings, a portfolio manager has to decide which stocks to keep, which to add and which to sell. For the technology sector this decision depends on three kinds of data that live in different places and change at different speeds: weekly stock prices, quarterly financial statements filed with the U.S.\ Securities and Exchange Commission (SEC), and macroeconomic indicators such as interest rates and inflation. Collecting these by hand in spreadsheets takes days, the comparison between companies is rarely consistent, and it is easy to use a number that was not yet public on the decision date (\emph{lookahead bias}), which makes any historical check of the strategy look better than it really was.
+
+This project builds a decision support system (DSS) for that quarterly decision. The data is integrated in a \emph{lakehouse} (object storage with Apache Iceberg tables, queried by Trino), modelled as a Kimball dimensional schema, and presented in an interactive Streamlit application where the decision maker can change the weights of the scoring model and immediately see the ranking, the reasons behind it, and how the same rule would have performed in the past.
+
+\subsection{Scope}
+\begin{itemize}
+\item \textbf{Universe:} 20 S\&P 500 technology companies in four sub-industries (Semiconductors, Software, Hardware \& Networking, Internet \& IT Services), with the QQQ and SPY exchange-traded funds as benchmarks (22 price tickers).
+\item \textbf{Period:} weekly prices from January 2015 (one warm-up year for 52-week indicators), analysis from January 2016 to November 2026.
+\item \textbf{Data sources:} Alpha Vantage (weekly adjusted prices), SEC EDGAR (XBRL company facts and company submissions), and FRED, the Federal Reserve Bank of St.\ Louis economic database (10 macro series).
+\item \textbf{Out of scope:} trade execution, position sizing beyond equal weights, trading costs and taxes, and price forecasting with machine learning.
+\end{itemize}
+
+\subsection{Contributions}
+\begin{enumerate}
+\item A business problem definition for a portfolio management team, analysed with the course framework (Simon's phases, structured/semistructured problems, DSS classification).
+\item A containerised lakehouse (Bronze, Silver, Gold layers) with orchestration, data quality checks, automatic rollback, time travel and data lineage.
+\item A Gold star schema (fact constellation) whose joins are \emph{point-in-time correct}: fundamentals are joined by the date they were filed and macro data by its publication date.
+\item An interactive DSS application with six pages, including what-if analysis (score weight sliders), sensitivity analysis and a backtest with a random-portfolio baseline.
+\item An evaluation of both the data (quality checks, comparison with annual reports) and the decision support (34 quarters of historical decisions).
+\end{enumerate}
+
+\subsection{Report structure}
+Section~\ref{sec:problem} defines the business problem. Section~\ref{sec:solution} presents the proposed solution: architecture, dimensional model and decision models. Section~\ref{sec:dev} describes how the application was built. Section~\ref{sec:eval} evaluates the data and the decisions it supports, and Section~\ref{sec:conclusion} concludes. Appendix~1 is the teamwork report; further appendices list the data quality checks and the commands to reproduce the results.
