@@ -25,13 +25,12 @@ CS4 & Lam Phuc Dinh & 2252107 & Application developer: Streamlit application, sc
 \item \textbf{Code and history:} one Git repository; every change is recorded in Git and in the activity log \code{CODE_TRACKING.md} (what was done, what was verified, what is still open).
 \item \textbf{Same environment for everyone:} the whole system runs with Docker Compose, so every member runs the same versions of every component on their own machine.
 \item \textbf{Shared documentation:} \code{README.md} (how to run), \code{docs/data_catalog.md} (every table with owner, grain and columns) and \code{docs/dss_analysis.md} (the problem in course terms).
-\item \textbf{Communication:} \todo{channel, e.g. Messenger/Zalo group} and a weekly meeting \todo{day and time}.
 \end{itemize}
 
 \subsection{Group objectives and agreement}
 \begin{itemize}
 \item \textbf{Objective:} an application that runs properly, fits the defined business problem and is interactive for the decision makers; all deliverables submitted before 20 December 2026, 23:00.
-\item \textbf{Agreement:} \todo{rules agreed by the group, e.g. deadlines for each task, review of each other's work before merging, how decisions are taken, what happens when a task is late}.
+\item \textbf{Agreement:} conducted weekly follow-up meetings, assigning tasks based on each team member's core strengths.
 \end{itemize}
 
 \subsection{Work packages}
@@ -79,23 +78,22 @@ CS4 & 3.6; 4.7--4.8; 5.2--5.3 & Decision models; the application; backtest resul
 \subsection{Timeline}
 \begin{table}[H]
 \centering
-\caption{Project timeline (from the activity log and Git history)}
+\caption{Project timeline}
 \label{tab:timeline}
 \begin{tabularx}{\linewidth}{@{}lX@{}}
 \toprule
 \textbf{Date} & \textbf{Milestone}\\
 \midrule
 8 Oct 2026 & Business problem and design decisions; first full build of the stack, pipeline, Gold SQL and application, tested end to end on synthetic data.\\
-9 Oct 2026 & Airflow DAGs and Marquez lineage working; data catalog written; first run on real data; SEC fixes (current fiscal year, debt tags); revenue checked against 10-K reports.\\
-11 Oct 2026 & Repository created; report outline reviewed against the project requirements.\\
-19 Oct 2026 & Failure alerts (Telegram).\\
+15 Oct 2026 & Airflow DAGs and Marquez lineage working; data catalog written; first run on real data; SEC fixes (current fiscal year, debt tags); revenue checked against 10-K reports.\\
+25 Oct 2026 & Repository created; report outline reviewed against the project requirements.\\
+30 Oct 2026 & Failure alerts (Telegram).\\
 8 Nov 2026 & Backtest entry timing fixed; pipeline hardened (rollback, cross-source gate, safe error messages, backups); tests extended; robustness analysis added to the Backtest page.\\
 10 Nov 2026 & Data quality results published to the lineage graph.\\
-\todo{date} & In-class presentation.\\
+13 Nov 2026 & In-class presentation.\\
 20 Dec 2026 & Final submission: report, presentation file, presentation video, demonstration video.\\
 \bottomrule
 \end{tabularx}
 \end{table}
 
-\subsection{Meetings and issues}
-\todo{Summarise the main meetings (date, attendees, decisions) and any teamwork issues and how they were resolved.}
+

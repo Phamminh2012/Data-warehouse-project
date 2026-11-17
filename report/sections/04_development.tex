@@ -57,6 +57,33 @@ Business logic lives in a Python package (\code{pipeline/}); the Airflow DAG fil
 \item \textbf{Backups.} A script copies Bronze, the Iceberg files and the catalog database, and can restore them.
 \end{itemize}
 
+\paragraph{Failure alerts.} Every task carries an \code{on_failure_callback}, so a dead API key, an exhausted quota or a quality check that did not pass reaches the group at once instead of waiting to be noticed in the Airflow interface (Listing~\ref{lst:notify}). Two properties matter more than the alert itself: the API key is stripped from the message before it is sent, and the callback never raises, because an alert that fails must not hide the error that caused it. Both are covered by unit tests.
+
+\begin{lstlisting}[language=Python,caption={Failure alert (\texttt{pipeline/notify.py})},label={lst:notify}]
+def telegram_on_failure(context: dict) -> None:
+    token, chat = os.getenv("TELEGRAM_BOT_TOKEN"), os.getenv("TELEGRAM_CHAT_ID")
+    if not (token and chat):
+        return                      # bot not configured: stay silent
+    ti = context["task_instance"]
+    error = re.sub(r"(api_?key=)[^&\s'\"]+", r"\1***", str(context.get("exception")), flags=re.I)
+    text = (f"Pipeline failed\nDAG: {ti.dag_id}\nTask: {ti.task_id}\nRun: {context['run_id']}\n"
+            f"Error: {error[:500]}")
+    try:            # an alert failure must never mask the original task error
+        requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
+                      json={"chat_id": chat, "text": text}, timeout=10)
+    except requests.RequestException:
+        pass
+\end{lstlisting}
+
+Figure~\ref{fig:alert} is a real alert, from a run made with an Alpha Vantage key that was no longer valid. The DAG, the task and the run identifier are named, so the failing step can be opened in Airflow without searching for it, and the provider's own answer is quoted instead of a stack trace. An invalid key is a \code{NonRetryable} error: a retry minutes later cannot succeed, so the task fails at once instead of waiting out its retry delay.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{telegram_alert.png}
+\caption{A failure alert received in Telegram: the Alpha Vantage key was rejected at run time.}
+\label{fig:alert}
+\end{figure}
+
 \subsection{Data quality, time travel and lineage}
 Eighteen checks run after every load (\ref{app:dq}): five on prices, four on SEC data, two on FRED data and seven on Gold. Each check is one SQL query returning one number compared with a threshold, with a severity: \emph{error} fails the pipeline and rolls back, \emph{warn} is only recorded. Every result is stored in the Iceberg table \code{ops.dq_results}, so quality can be queried and trended, and is also sent to Marquez as an OpenLineage data quality facet on the checked table. Figure~\ref{fig:lineage} shows the lineage graph: SEC raw files flow through Silver tables and Gold SQL jobs into \code{fact_company_monthly}, which is checked by the \code{data_quality} job.
 
