@@ -59,7 +59,23 @@ Section~\ref{sec:dataflow} follows one load through the three layers step by ste
 
 \subsection{Dimensional model}
 \label{sec:model}
-The Gold layer follows Kimball's four-step design~\cite{kimball}.
+The Gold layer follows Kimball's four-step design~\cite{kimball}. The plan behind it is the \emph{bus matrix} (Table~\ref{tab:bus}): the rows are the business processes the warehouse covers, the columns are the dimensions, and a mark means that process is described by that dimension. A dimension marked down several rows is a \emph{conformed} dimension, and that shared meaning is what allows facts from different processes to be combined in one query. Here \code{dim_date} is conformed across all four processes and \code{dim_company} across three, which is why a price, a filing and a score can be placed side by side for the same company and month.
+
+\begin{table}[H]
+\centering
+\caption{Data warehouse bus matrix: business processes against conformed dimensions}
+\label{tab:bus}
+\begin{tabularx}{\linewidth}{@{}Xccc@{}}
+\toprule
+\textbf{Business process (fact table)} & \textbf{Date} & \textbf{Company} & \textbf{Indicator}\\
+\midrule
+Weekly trading (\code{fact_stock_weekly}) & X & X & \\
+Quarterly financial reporting (\code{fact_financials}) & X & X & \\
+Macroeconomic observation (\code{fact_macro}) & X & & X\\
+Monthly company snapshot (\code{fact_company_monthly}) & X & X & X\\
+\bottomrule
+\end{tabularx}
+\end{table}
 
 \paragraph{Step 1 -- business process.} Evaluating and selecting technology stocks each quarter, modelled as four processes: weekly trading, quarterly financial reporting, macroeconomic observation, and a monthly company snapshot used for ranking.
 
