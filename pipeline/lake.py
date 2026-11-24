@@ -1,6 +1,7 @@
 """Shared IO: Bronze (raw JSON in S3), Silver (PyIceberg writes), Gold (Trino SQL)."""
 import json
 import os
+import re
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -20,6 +21,21 @@ TRINO_PORT = int(os.getenv("TRINO_PORT", "8080"))
 
 class NonRetryable(RuntimeError):
     """A failure that retrying cannot fix (quota, bad key, failed data quality). The DAGs fail without retry."""
+
+
+SECRET_ENV = ("AV_API_KEY", "FRED_API_KEY", "TELEGRAM_BOT_TOKEN")
+
+
+def redact(text: str) -> str:
+    """Remove our keys from anything that reaches a log or an alert. The known values are replaced first,
+    because a provider may quote the key back in its own error text rather than in a URL: Alpha Vantage
+    answers an exhausted quota with "we have detected your API key as <KEY>". The apikey= pattern stays
+    as a second line of defence for a key that is not in the environment."""
+    for name in SECRET_ENV:
+        secret = os.environ.get(name, "").strip()
+        if len(secret) >= 8:  # short values would match ordinary words
+            text = text.replace(secret, "***")
+    return re.sub(r"(api_?key=)[^&\s'\"]+", r"\1***", text, flags=re.I)
 
 
 def seed(name: str) -> pd.DataFrame:

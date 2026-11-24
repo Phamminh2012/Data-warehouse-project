@@ -144,17 +144,24 @@ def emit_lineage(group: str, results: list, failed: bool) -> None:
 
 
 SOURCES = ("prices", "sec", "fred")
+# Each source's schedule plus slack for a late or retried run. A source that stopped running is not
+# passing: an extract that fails never writes a DQ row, so without this the previous run's pass would
+# keep Gold rebuilding on data that is no longer being refreshed.
+MAX_AGE_DAYS = {"prices": 10, "sec": 40, "fred": 40}
 
 
 def require_sources_passed() -> None:
     """Gold reads every source's Silver, so it waits until the latest DQ run of each source has no
-    failed 'error' check, not only the source that triggered it."""
-    rows = dict(trino_query(f"""
-        SELECT check_group, count_if(severity = 'error' AND NOT passed) FROM (
+    failed 'error' check AND is recent enough, not only the source that triggered it."""
+    rows = {g: (failed, age) for g, failed, age in trino_query(f"""
+        SELECT check_group, count_if(severity = 'error' AND NOT passed),
+               date_diff('day', max(run_ts), current_timestamp) FROM (
             SELECT *, max(run_ts) OVER (PARTITION BY check_group) AS last_ts
             FROM iceberg.ops.dq_results WHERE check_group IN ({", ".join(f"'{g}'" for g in SOURCES)}))
-        WHERE run_ts = last_ts GROUP BY check_group"""))
-    bad = sorted(g for g in SOURCES if rows.get(g, 1))  # never checked counts as failed
-    if bad:
-        raise NonRetryable(f"Gold not built: latest data quality run failed or missing for {bad}. "
-                           "Fix the source and re-run its DAG.")
+        WHERE run_ts = last_ts GROUP BY check_group""")}
+    problems = [f"{g}: latest run failed or missing" for g in SOURCES if rows.get(g, (1, 0))[0]]
+    problems += [f"{g}: last run {rows[g][1]} days ago, limit {MAX_AGE_DAYS[g]}"
+                 for g in SOURCES if g in rows and not rows[g][0] and rows[g][1] > MAX_AGE_DAYS[g]]
+    if problems:
+        raise NonRetryable("Gold not built - " + "; ".join(sorted(problems))
+                           + ". Fix the source and re-run its DAG.")

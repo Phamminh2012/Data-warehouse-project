@@ -9,7 +9,7 @@ from urllib.parse import urlparse
 
 import requests
 
-from pipeline.lake import NonRetryable, ensure_bucket, exists, mark_complete, put_json, seed
+from pipeline.lake import NonRetryable, ensure_bucket, exists, mark_complete, put_json, redact, seed
 
 BENCHMARKS = ["QQQ", "SPY"]
 
@@ -53,8 +53,9 @@ def alpha_vantage(load_date: str | None = None) -> None:
         called = True
         data = r.json()
         if "Weekly Adjusted Time Series" not in data:
-            # quota "Note"/"Information" or "Error Message" (bad key/symbol): a retry minutes later cannot succeed
-            raise NonRetryable(f"Alpha Vantage refused {t}: {data}")
+            # quota "Note"/"Information" or "Error Message" (bad key/symbol): a retry minutes later cannot succeed.
+            # redact: the quota reply quotes our own API key back at us.
+            raise NonRetryable(redact(f"Alpha Vantage refused {t}: {data}"))
         put_json(path, data)
     mark_complete("alpha_vantage", load_date)
 

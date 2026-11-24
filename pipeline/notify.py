@@ -1,8 +1,9 @@
 """Telegram alert for failed Airflow tasks. Silent no-op when the bot is not configured."""
 import os
-import re
 
 import requests
+
+from pipeline.lake import redact
 
 
 def telegram_on_failure(context: dict) -> None:
@@ -10,7 +11,7 @@ def telegram_on_failure(context: dict) -> None:
     if not (token and chat):
         return
     ti = context["task_instance"]
-    error = re.sub(r"(api_?key=)[^&\s'\"]+", r"\1***", str(context.get("exception")), flags=re.I)  # defence in depth
+    error = redact(str(context.get("exception")))  # last line of defence, wherever the error came from
     text = (f"Pipeline failed\nDAG: {ti.dag_id}\nTask: {ti.task_id}\nRun: {context['run_id']}\n"
             f"Error: {error[:500]}")
     try:  # an alert failure must never mask the original task error

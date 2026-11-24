@@ -52,6 +52,19 @@ def test_av_fetches_every_ticker_and_paces_calls(av):
     assert len(sleeps) == 3  # no sleep before the first call
 
 
+def test_av_quota_reply_never_echoes_the_api_key(av, monkeypatch):
+    """Alpha Vantage answers an exhausted quota by quoting the key back in plain text, so the error
+    reaching the Airflow log and the alert must not carry it."""
+    key = "AVTESTKEY1234567"
+    monkeypatch.setenv("AV_API_KEY", key)
+    monkeypatch.setattr(extract.requests, "get", lambda url, params, timeout: Resp(
+        {"Information": f"We have detected your API key as {key} and our standard API rate limit is"
+                        " 25 requests per day."}))
+    with pytest.raises(lake.NonRetryable) as e:
+        extract.alpha_vantage("2026-01-01")
+    assert key not in str(e.value) and "***" in str(e.value)
+
+
 def test_av_skips_tickers_already_downloaded_today(av, monkeypatch):
     written, calls, sleeps = av
     monkeypatch.setattr(extract, "exists", lambda path: path.endswith(("AAA.json", "QQQ.json")))
@@ -111,6 +124,19 @@ def test_telegram_alert_redacts_keys(monkeypatch):
     notify.telegram_on_failure({"task_instance": ti, "run_id": "r",
                                 "exception": Exception("for url: /q?symbol=X&apikey=SECRET123&x=1")})
     assert "SECRET123" not in sent[0] and "apikey=***" in sent[0]
+
+
+def test_telegram_alert_redacts_a_key_quoted_outside_a_url(monkeypatch):
+    """The apikey= pattern only covers URLs; a provider may quote the key back in prose instead."""
+    sent = []
+    monkeypatch.setenv("AV_API_KEY", "AVTESTKEY1234567")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "t")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "c")
+    monkeypatch.setattr(notify.requests, "post", lambda url, json, timeout: sent.append(json["text"]))
+    ti = type("TI", (), {"dag_id": "d", "task_id": "t"})()
+    notify.telegram_on_failure({"task_instance": ti, "run_id": "r",
+                                "exception": Exception("we have detected your API key as AVTESTKEY1234567")})
+    assert "AVTESTKEY1234567" not in sent[0] and "***" in sent[0]
 
 
 def test_sec_requires_contact_in_user_agent(monkeypatch):
@@ -219,11 +245,23 @@ def test_dq_warn_failure_does_not_roll_back(monkeypatch):
 
 
 def test_gold_waits_for_every_source(monkeypatch):
-    monkeypatch.setattr(dq, "trino_query", lambda sql: [("prices", 0), ("sec", 2)])  # fred never checked
-    with pytest.raises(lake.NonRetryable, match=r"\['fred', 'sec'\]"):
+    monkeypatch.setattr(dq, "trino_query", lambda sql: [("prices", 0, 1), ("sec", 2, 1)])  # fred never checked
+    with pytest.raises(lake.NonRetryable, match="fred: latest run failed.*sec: latest run failed"):
         dq.require_sources_passed()
-    monkeypatch.setattr(dq, "trino_query", lambda sql: [("prices", 0), ("sec", 0), ("fred", 0)])
+    monkeypatch.setattr(dq, "trino_query", lambda sql: [("prices", 0, 1), ("sec", 0, 1), ("fred", 0, 1)])
     dq.require_sources_passed()
+
+
+def test_gold_refuses_a_source_that_stopped_running(monkeypatch):
+    """A failed extract writes no DQ row, so the previous pass stays the latest one: the age test is
+    what stops Gold rebuilding on prices that are no longer refreshed."""
+    monkeypatch.setattr(dq, "trino_query",
+                        lambda sql: [("prices", 0, 14), ("sec", 0, 3), ("fred", 0, 3)])
+    with pytest.raises(lake.NonRetryable, match="prices: last run 14 days ago, limit 10"):
+        dq.require_sources_passed()
+    monkeypatch.setattr(dq, "trino_query",
+                        lambda sql: [("prices", 0, 10), ("sec", 0, 40), ("fred", 0, 40)])
+    dq.require_sources_passed()  # exactly at the limit is still fresh
 
 
 @pytest.mark.parametrize("op,value,threshold,ok", [
