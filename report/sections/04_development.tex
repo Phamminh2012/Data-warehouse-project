@@ -25,7 +25,7 @@ RustFS & Object storage console & \url{http://localhost:9001}\\
 \end{table}
 
 \subsection{Data pipeline and orchestration}
-Business logic lives in a Python package (\code{pipeline/}); the Airflow DAG file only connects the steps, so every step can also be run from the command line (\code{python -m pipeline.run <step>}). There are four DAGs (Table~\ref{tab:dags}). Each source DAG runs \emph{extract $\rightarrow$ snapshot Silver $\rightarrow$ Bronze to Silver $\rightarrow$ data quality}. When its quality checks pass it emits an Airflow \emph{asset}, which triggers the Gold DAG; the Gold DAG runs the eight SQL files in order and then the Gold quality checks.
+Business logic lives in a Python package (\code{pipeline/}), and the Airflow DAG file only connects the steps, so every step can also be run from the command line (\code{python -m pipeline.run <step>}). There are four DAGs (Table~\ref{tab:dags}). Each source DAG runs \emph{extract $\rightarrow$ snapshot Silver $\rightarrow$ Bronze to Silver $\rightarrow$ data quality}. When its quality checks pass it emits an Airflow \emph{asset}, which triggers the Gold DAG, and the Gold DAG runs the eight SQL files in order and then the Gold quality checks.
 
 \begin{table}[H]
 \centering
@@ -36,14 +36,14 @@ Business logic lives in a Python package (\code{pipeline/}); the Airflow DAG fil
 \textbf{DAG} & \textbf{Schedule} & \textbf{Reason}\\
 \midrule
 \code{av_weekly_prices} & Saturday 06:00 & Weekly prices change only after the Friday close.\\
-\code{sec_fundamentals} & 1st of each month & Filings are quarterly; a monthly pull catches each new filing.\\
+\code{sec_fundamentals} & 1st of each month & Filings are quarterly, and a monthly pull catches each new filing.\\
 \code{fred_macro} & 2nd of each month & Monthly and quarterly series.\\
 \code{build_gold_snapshot} & When any source passes its checks & SQL only, runs in seconds.\\
 \bottomrule
 \end{tabularx}
 \end{table}
 
-\paragraph{Rate limits.} The free Alpha Vantage plan allows 25 calls per day; the pipeline makes 22 calls (one per ticker) with a 13-second pause between calls, and skips tickers already downloaded on the same day, so a re-run after a failure does not use the quota again. SEC requests carry a User-Agent with a contact address, as SEC requires.
+\paragraph{Rate limits.} The free Alpha Vantage plan allows 25 calls per day. The pipeline makes 22 calls (one per ticker) with a 13-second pause between calls, and skips tickers already downloaded on the same day, so a re-run after a failure does not use the quota again. SEC requests carry a User-Agent with a contact address, as SEC requires.
 
 \input{sections/04b_dataflow}
 
@@ -52,7 +52,7 @@ Business logic lives in a Python package (\code{pipeline/}); the Airflow DAG fil
 \item \textbf{Idempotent loads.} Each extract writes to the partition of the run's logical date, so a retry or re-run overwrites the same partition instead of creating a duplicate. A completion marker is written last, and Silver reads only complete loads.
 \item \textbf{Rollback on bad data.} Silver and Gold tables are snapshotted before they are written. If an \emph{error}-level quality check fails, the tables are rolled back to that snapshot with Iceberg's \code{rollback_to_snapshot}, so the application never shows data that failed its checks.
 \item \textbf{Cross-source gate.} Gold reads all three sources, so it is built only when the latest quality run of \emph{every} source passed \emph{and} is recent, not only the one that triggered it. The age test matters because a failed extract writes no quality result at all: without it the previous run's pass would stay the latest one, and Gold would keep rebuilding on a source that had silently stopped being refreshed. The limit is each source's schedule plus slack (10 days for prices, 40 for the monthly sources).
-\item \textbf{Fail fast.} Quota errors, invalid API keys and failed quality checks cannot succeed on retry, so they fail immediately and a Telegram alert is sent; network errors and HTTP 5xx/429 responses are retried.
+\item \textbf{Fail fast.} Quota errors, invalid API keys and failed quality checks cannot succeed on retry, so they fail immediately and a Telegram alert is sent, while network errors and HTTP 5xx/429 responses are retried.
 \item \textbf{Secrets.} Alpha Vantage and FRED put the API key in the URL, so error messages and alerts never contain request URLs. A URL is not the only way a key escapes: Alpha Vantage answers an exhausted quota by quoting the key back in its own message text. Every error that reaches a log or an alert therefore passes through \code{redact}, which replaces the configured key values themselves before the \code{apikey=} pattern is applied.
 \item \textbf{Backups.} A script copies Bronze, the Iceberg files and the catalog database, and can restore them.
 \end{itemize}
@@ -95,7 +95,7 @@ Eighteen checks run after every load (\ref{app:dq}): five on prices, four on SEC
 \end{figure}
 
 \subsection{The decision support application}
-The application has six pages that follow the analyst's workflow: overview $\rightarrow$ screen $\rightarrow$ compare $\rightarrow$ shortlist $\rightarrow$ backtest. All metrics and pillar scores are computed in the Gold layer; the application only filters, weights and plots, so every page shows the same numbers. The score weights are shared across pages.
+The application has six pages that follow the analyst's workflow: overview $\rightarrow$ screen $\rightarrow$ compare $\rightarrow$ shortlist $\rightarrow$ backtest. All metrics and pillar scores are computed in the Gold layer, and the application only filters, weights and plots, so every page shows the same numbers. The score weights are shared across pages.
 
 \paragraph{Market overview (Figure~\ref{fig:home}).} Shows the date of the latest prices and the result of the latest quality checks, the growth of \$100 for each sub-industry or company against QQQ and SPY over a selectable period, a risk-versus-return chart for the last 52 weeks and the latest snapshot of every company.
 
@@ -115,7 +115,7 @@ The application has six pages that follow the analyst's workflow: overview $\rig
 \label{fig:screener}
 \end{figure}
 
-\paragraph{Compare (Figure~\ref{fig:compare}).} Compares two to four candidates quarter by quarter. Quarters are aligned on the calendar quarter, so companies with different fiscal years can be compared; restated quarters are flagged.
+\paragraph{Compare (Figure~\ref{fig:compare}).} Compares two to four candidates quarter by quarter. Quarters are aligned on the calendar quarter, so companies with different fiscal years can be compared, and restated quarters are flagged.
 
 \begin{figure}[H]
 \centering

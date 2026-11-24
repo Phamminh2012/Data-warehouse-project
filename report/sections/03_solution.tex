@@ -2,7 +2,7 @@
 \label{sec:solution}
 
 \subsection{Overview}
-The solution is a data-driven and model-driven (compound) DSS~\cite{turban}. A lakehouse integrates the three data sources into a point-in-time-correct star schema; an interactive application on top of it lets the decision maker filter, compare, score, explain and backtest. Figure~\ref{fig:arch} shows the architecture.
+The solution is a data-driven and model-driven (compound) DSS~\cite{turban}. A lakehouse integrates the three data sources into a point-in-time-correct star schema, and an interactive application on top of it lets the decision maker filter, compare, score, explain and backtest. Figure~\ref{fig:arch} shows the architecture.
 
 \begin{figure}[H]
 \centering
@@ -35,14 +35,14 @@ Docker Compose & The whole system starts with one command on any machine.\\
 \subsection{Data sources}
 \begin{table}[H]
 \centering
-\caption{Data sources. For SEC, the row count is the derived quarterly values; the 24,141 raw XBRL facts are also kept.}
+\caption{Data sources. For SEC, the row count is the derived quarterly values, and the 24,141 raw XBRL facts are also kept.}
 \label{tab:sources}
 \begin{tabularx}{\linewidth}{@{}p{2.3cm}Xp{2.0cm}r@{}}
 \toprule
 \textbf{Source} & \textbf{Content} & \textbf{Frequency} & \textbf{Silver rows}\\
 \midrule
 Alpha Vantage~\cite{alphavantage} & Weekly adjusted series: open, high, low, close, adjusted close, volume, dividend for 22 tickers since 2015 & Weekly & 13,618\\
-SEC EDGAR~\cite{sec} & Company facts (XBRL): revenue, net income, operating cash flow, assets, liabilities, equity, long-term debt; submissions: name, SIC code, exchange, former names & Quarterly & 6,974\\
+SEC EDGAR~\cite{sec} & Company facts (XBRL): revenue, net income, operating cash flow, assets, liabilities, equity and long-term debt. Submissions: name, SIC code, exchange and former names & Quarterly & 6,974\\
 FRED~\cite{fred} & Fed funds rate, 10-year Treasury yield, 10Y--2Y spread, CPI, unemployment, real GDP, VIX, consumer sentiment, semiconductor production, computer and electronics orders & Daily to quarterly & 1,546\\
 Seed files & Sub-industry of each company, XBRL tag fallbacks, FRED series list with publication lags & Static & --\\
 \bottomrule
@@ -79,7 +79,7 @@ Monthly company snapshot (\code{fact_company_monthly}) & X & X & X\\
 
 \paragraph{Step 1 -- business process.} Evaluating and selecting technology stocks each quarter, modelled as four processes: weekly trading, quarterly financial reporting, macroeconomic observation, and a monthly company snapshot used for ranking.
 
-\paragraph{Step 2 -- grain.} Table~\ref{tab:grain} states what one row of each fact table represents. The monthly snapshot is the table the application reads; the other three keep the atomic history.
+\paragraph{Step 2 -- grain.} Table~\ref{tab:grain} states what one row of each fact table represents. The monthly snapshot is the table the application reads, and the other three keep the atomic history.
 \begin{table}[H]
 \centering
 \caption{Grain and size of the fact tables}
@@ -98,12 +98,12 @@ Monthly company snapshot (\code{fact_company_monthly}) & X & X & X\\
 
 \paragraph{Step 3 -- dimensions.} \code{dim_date} (6,574 days, calendar attributes only, because fiscal calendars differ by company), \code{dim_company} (36 versions of 20 companies) and \code{dim_indicator} (10 series). \code{dim_date} and \code{dim_company} are conformed dimensions shared by several facts, so the schema is a \emph{fact constellation} (Figure~\ref{fig:schema}).
 
-\code{dim_company} is a Slowly Changing Dimension of Type~2. A new version starts whenever the name, SIC code, exchange, fiscal year end or sub-industry changes; the SEC list of former names adds versions from before the data began. For example, Meta Platforms has a version named ``Facebook Inc'' valid from 2005-05-06 to 2021-10-27. The surrogate key is a hash of the company identifier (CIK) and the version start date, so it stays the same when the table is rebuilt. \code{valid_to} is inclusive (the day before the next version starts).
+\code{dim_company} is a Slowly Changing Dimension of Type~2. A new version starts whenever the name, SIC code, exchange, fiscal year end or sub-industry changes, and the SEC list of former names adds versions from before the data began. For example, Meta Platforms has a version named ``Facebook Inc'' valid from 2005-05-06 to 2021-10-27. The surrogate key is a hash of the company identifier (CIK) and the version start date, so it stays the same when the table is rebuilt. \code{valid_to} is inclusive (the day before the next version starts).
 
 \paragraph{Step 4 -- facts.}
 \begin{itemize}
 \item \code{fact_stock_weekly}: prices, volume, dividend, weekly return, 13- and 52-week volatility, 10- and 40-week moving averages, 26- and 52-week returns, excess return versus QQQ and versus sub-industry peers.
-\item \code{fact_financials}: revenue, net income, operating cash flow, total assets and liabilities, equity, long-term debt; derived trailing-twelve-month (TTM) revenue and net income, year-over-year revenue growth, net margin, return on equity, debt-to-equity, debt ratio; the first and last filing dates and a restatement flag.
+\item \code{fact_financials}: revenue, net income, operating cash flow, total assets and liabilities, equity and long-term debt. Derived values: trailing-twelve-month (TTM) revenue and net income, year-over-year revenue growth, net margin, return on equity, debt-to-equity and debt ratio. Also the first and last filing dates and a restatement flag.
 \item \code{fact_macro}: value, year-over-year change, observation date and \emph{available date} (observation date plus the series' publication lag).
 \item \code{fact_company_monthly}: for each month end, the latest prices, the latest fundamentals \emph{already filed}, the latest macro values \emph{already published}, the five pillar scores, and the realised forward 3-month returns of the company, QQQ and SPY, which are used only to evaluate decisions and never as an input.
 \end{itemize}
@@ -111,7 +111,7 @@ Monthly company snapshot (\code{fact_company_monthly}) & X & X & X\\
 \begin{figure}[H]
 \centering
 \input{figures/schema}
-\caption{Gold layer: four fact tables (grey) around the conformed dimensions \texttt{dim\_company} and \texttt{dim\_date}; \texttt{dim\_indicator} belongs to \texttt{fact\_macro}. PK = primary key, FK = foreign key.}
+\caption{Gold layer: four fact tables (grey) around the conformed dimensions \texttt{dim\_company} and \texttt{dim\_date}, and \texttt{dim\_indicator} belongs to \texttt{fact\_macro}. PK = primary key, FK = foreign key.}
 \label{fig:schema}
 \end{figure}
 
@@ -170,4 +170,4 @@ Classification & \emph{Compound DSS}: data-driven (warehouse, OLAP-style analysi
 \end{tabularx}
 \end{table}
 
-In terms of business analytics, the system is \emph{descriptive} (market overview, screener, comparison), partly \emph{diagnostic} (why each company is chosen; whether a result comes from the scoring or from the universe) and partly \emph{prescriptive} (a recommended shortlist with what-if and sensitivity analysis). It is not predictive: no model forecasts returns, and the backtest evaluates the rule on past data.
+In terms of business analytics, the system is \emph{descriptive} (market overview, screener, comparison), partly \emph{diagnostic} (why each company is chosen, and whether a result comes from the scoring or from the universe) and partly \emph{prescriptive} (a recommended shortlist with what-if and sensitivity analysis). It is not predictive: no model forecasts returns, and the backtest evaluates the rule on past data.

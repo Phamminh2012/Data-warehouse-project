@@ -45,7 +45,7 @@ docker compose exec -w /opt/project airflow pytest -q tests   # unit tests
 docker compose exec airflow python -m pipeline.run dq-gold    # re-run quality checks only
 ./backup.sh                                          # back up Bronze, Iceberg files and catalog
 \end{lstlisting}
-The Alpha Vantage free plan allows 25 calls per day, so the price extract should run at most once a day; a re-run on the same day skips tickers already downloaded.
+The Alpha Vantage free plan allows 25 calls per day, so the price extract should run at most once a day, and a re-run on the same day skips tickers already downloaded.
 
 \section{Gold tables}
 \begin{table}[H]

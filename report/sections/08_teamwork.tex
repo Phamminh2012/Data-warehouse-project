@@ -22,14 +22,14 @@ CS4 & Lam Phuc Dinh & 2252107 & Application developer: Streamlit application, sc
 
 \subsection{Working environment}
 \begin{itemize}
-\item \textbf{Code and history:} one Git repository; every change is recorded in Git and in the activity log \code{CODE_TRACKING.md} (what was done, what was verified, what is still open).
+\item \textbf{Code and history:} one Git repository, and every change is recorded in Git and in the activity log \code{CODE_TRACKING.md} (what was done, what was verified, what is still open).
 \item \textbf{Same environment for everyone:} the whole system runs with Docker Compose, so every member runs the same versions of every component on their own machine.
 \item \textbf{Shared documentation:} \code{README.md} (how to run), \code{docs/data_catalog.md} (every table with owner, grain and columns) and \code{docs/dss_analysis.md} (the problem in course terms).
 \end{itemize}
 
 \subsection{Group objectives and agreement}
 \begin{itemize}
-\item \textbf{Objective:} an application that runs properly, fits the defined business problem and is interactive for the decision makers; all deliverables submitted before 20 December 2026, 23:00.
+\item \textbf{Objective:} an application that runs properly, fits the defined business problem and is interactive for the decision makers, with all deliverables submitted before 20 December 2026, 23:00.
 \item \textbf{Agreement:} conducted weekly follow-up meetings, assigning tasks based on each team member's core strengths.
 \end{itemize}
 
@@ -42,16 +42,16 @@ CS4 & Lam Phuc Dinh & 2252107 & Application developer: Streamlit application, sc
 \toprule
 \textbf{WP} & \textbf{Content} & \textbf{Responsible}\\
 \midrule
-WP1 & Business problem definition: context, decision makers, goals, decision variables; analysis with the course framework (semistructured problem, DSS classification) & CS1\\
+WP1 & Business problem definition: context, decision makers, goals, decision variables, plus analysis with the course framework (semistructured problem, DSS classification) & CS1\\
 WP2 & Infrastructure: Docker Compose, PostgreSQL, RustFS, Trino, Airflow image & CS2\\
-WP3 & Extraction and Bronze: Alpha Vantage, SEC EDGAR, FRED; rate limits, idempotent loads, completion markers & CS2\\
-WP4 & Silver: parsing, SEC quarter derivation, XBRL tag mapping, restatements; revenue checked against annual reports & CS2\\
+WP3 & Extraction and Bronze: Alpha Vantage, SEC EDGAR and FRED, with rate limits, idempotent loads and completion markers & CS2\\
+WP4 & Silver: parsing, SEC quarter derivation, XBRL tag mapping, restatements, and revenue checked against annual reports & CS2\\
 WP5 & Gold: Kimball four-step design, SCD Type 2 company dimension, point-in-time joins, pillar scores & CS3\\
 WP6 & Orchestration and trust: Airflow DAGs, data quality checks, rollback, cross-source gate, alerts, lineage in Marquez, backups & CS3\\
 WP7 & Streamlit application: six pages, composite score with weight sliders, sensitivity analysis, backtest, random-portfolio baseline & CS4\\
-WP8 & Unit tests: each member tests their own modules (extraction and Silver: CS2; data quality and Gold: CS3; backtest: CS4) & CS2, CS3, CS4\\
+WP8 & Unit tests: each member tests their own modules (extraction and Silver: CS2, data quality and Gold: CS3, backtest: CS4) & CS2, CS3, CS4\\
 WP9 & Evaluation: backtest analysis, robustness without NVIDIA, goals versus results, limitations & CS1, CS4\\
-WP10 & Deliverables: report and slides integration and formatting, video editing; every member writes and presents their own part & CS1 (lead), all\\
+WP10 & Deliverables: report and slides integration and formatting, video editing, and every member writes and presents their own part & CS1 (lead), all\\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -67,10 +67,10 @@ Every member contributes equally to the report, the presentation and the demonst
 \toprule
 \textbf{Member} & \textbf{Report sections} & \textbf{Presentation part} & \textbf{Demonstration video}\\
 \midrule
-CS1 & 1; 2; 3.1; 3.7; 5.4--5.5; 6; Appendix~1 & Introduction; business problem definition; conclusion & 0--4 min: problem, decision makers, Market overview page. 26--28 min: results against the goals, limitations\\
-CS2 & 3.2--3.4; 4.1--4.4; Appendix~3 & Proposed solution: architecture, technology choices, data sources, Bronze and Silver & 4--10 min: starting the stack, Airflow source DAGs, raw files in RustFS, Silver tables, rate-limit handling\\
-CS3 & 3.5; 4.5--4.6; 5.1; Appendices~2 and~4 & Proposed solution: dimensional model; development: reliability, data quality, lineage; data correctness & 10--17 min: Gold star schema in Trino, SCD Type 2 example, Data quality page, time travel, lineage graph in Marquez\\
-CS4 & 3.6; 4.7--4.8; 5.2--5.3 & Decision models; the application; backtest results & 17--26 min: Screener, Compare, Shortlist (changing weights, sensitivity), Backtest (excluding NVIDIA, random portfolios)\\
+CS1 & 1, 2, 3.1, 3.7, 5.4--5.5, 6, Appendix~1 & Introduction, business problem definition, conclusion & 0--4 min: problem, decision makers, Market overview page. 26--28 min: results against the goals, limitations\\
+CS2 & 3.2--3.4, 4.1--4.4, Appendix~3 & Proposed solution: architecture, technology choices, data sources, Bronze and Silver & 4--10 min: starting the stack, Airflow source DAGs, raw files in RustFS, Silver tables, rate-limit handling\\
+CS3 & 3.5, 4.5--4.6, 5.1, Appendices~2 and~4 & Dimensional model, development (reliability, data quality, lineage), data correctness & 10--17 min: Gold star schema in Trino, SCD Type 2 example, Data quality page, time travel, lineage graph in Marquez\\
+CS4 & 3.6, 4.7--4.8, 5.2--5.3 & Decision models, the application, backtest results & 17--26 min: Screener, Compare, Shortlist (changing weights, sensitivity), Backtest (excluding NVIDIA, random portfolios)\\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -84,11 +84,11 @@ CS4 & 3.6; 4.7--4.8; 5.2--5.3 & Decision models; the application; backtest resul
 \toprule
 \textbf{Date} & \textbf{Milestone}\\
 \midrule
-8 Oct 2026 & Business problem and design decisions; first full build of the stack, pipeline, Gold SQL and application, tested end to end on synthetic data.\\
-15 Oct 2026 & Airflow DAGs and Marquez lineage working; data catalog written; first run on real data; SEC fixes (current fiscal year, debt tags); revenue checked against 10-K reports.\\
-25 Oct 2026 & Repository created; report outline reviewed against the project requirements.\\
+8 Oct 2026 & Business problem and design decisions. First full build of the stack, pipeline, Gold SQL and application, tested end to end on synthetic data.\\
+15 Oct 2026 & Airflow DAGs and Marquez lineage working, data catalog written, first run on real data, SEC fixes (current fiscal year, debt tags), revenue checked against 10-K reports.\\
+25 Oct 2026 & Repository created, report outline reviewed against the project requirements.\\
 30 Oct 2026 & Failure alerts (Telegram).\\
-8 Nov 2026 & Backtest entry timing fixed; pipeline hardened (rollback, cross-source gate, safe error messages, backups); tests extended; robustness analysis added to the Backtest page.\\
+8 Nov 2026 & Backtest entry timing fixed, pipeline hardened (rollback, cross-source gate, safe error messages, backups), tests extended, robustness analysis added to the Backtest page.\\
 10 Nov 2026 & Data quality results published to the lineage graph.\\
 13 Nov 2026 & In-class presentation.\\
 20 Dec 2026 & Final submission: report, presentation file, presentation video, demonstration video.\\
